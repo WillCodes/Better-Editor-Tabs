@@ -91,13 +91,14 @@ internal class StripDragSurface(
      * inset of the label at [anchor], like a pill's space; Left / Right: rows, the labels behind move down), shown as the same drop
      * slot as an own drag. Null closes it. The neighbours move on the next layout pass (requested here). [pinned]: what arrives is a pinned
      * tab; an unpinned arrival at the end of a strip with only pinned tabs and a separate pinned row gets its gap in the row after the
-     * pinned one ([SpareRow]).
+     * pinned one ([SpareRow]). [width]: Left / Right only, how wide the space is shown in its row (a group's pill); 0 = the whole row.
      */
-    fun setForeignGap(anchor: ForeignAnchor?, length: Int, pinned: Boolean = false) {
+    fun setForeignGap(anchor: ForeignAnchor?, length: Int, pinned: Boolean = false, width: Int = 0) {
         if (!alive()) return
-        val wanted = anchor?.let { ForeignGap(it, length, pinned) }
+        val wanted = anchor?.let { ForeignGap(it, length, pinned, width) }
         val old = layout.foreign
-        if ((old == null) == (wanted == null) && old?.anchor == wanted?.anchor && old?.length == wanted?.length && old?.pinned == wanted?.pinned) return
+        if ((old == null) == (wanted == null) && old?.anchor == wanted?.anchor && old?.length == wanted?.length && old?.pinned == wanted?.pinned &&
+            old?.width == wanted?.width) return
         layout.foreign = wanted
         relayout()
         if (wanted == null) settled()
@@ -127,7 +128,9 @@ internal class StripDragSurface(
     fun updateGap() {
         if (!alive()) return
         val foreign = if (layout.foreign == null) emptyList() else listOfNotNull(geometry.spacerRect())
-        if (preview.layoutGap(tabs.isHorizontalTabs, { geometry.units() }, foreign)) headers.raise(preview.gap)
+        // a group's gap from another split is a pill's slot in a side strip (it has a width); a tab's is a whole row
+        val pill = (layout.foreign?.width ?: 0) > 0
+        if (preview.layoutGap(tabs.isHorizontalTabs, { geometry.units() }, foreign, pill)) headers.raise(preview.gap)
     }
 
     // ---- the dragged tab leaves the strip --------------------------------------------------------------------------------

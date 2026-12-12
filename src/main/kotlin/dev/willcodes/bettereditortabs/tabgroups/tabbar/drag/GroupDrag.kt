@@ -121,7 +121,10 @@ internal class GroupDrag(private val dnd: TabBarDnd, private val group: String) 
     /** The group was expanded when the drag began: it is collapsed for the drag and comes back expanded and animated. */
     private var wasExpanded = false
 
-    /** The group showed a peek and its count when the drag began: it is collapsed fully for the drag and arrives collapsed (no peek). */
+    /**
+     * The group showed a peek and its count when the drag began: it is collapsed fully for the drag; dropped in its own strip, put back
+     * or moved to another split it shows the same peek again.
+     */
     private var wasPartial = false
 
     /** The selected file when the drag began (put back when it ends). */
@@ -253,8 +256,6 @@ internal class GroupDrag(private val dnd: TabBarDnd, private val group: String) 
         }
         // the strip shows the result already for a drop in this split; for anything else it goes back first
         if (!ownTarget) restoreOwn()
-        // a group dragged as its header arrives collapsed, without a peek
-        val groups = origGroups.map { if (it.id == group) it.copy(peek = null) else it }
         val selected = selectedBefore
         val expand = expanding
         val release = Point(lastPointer)
@@ -268,7 +269,8 @@ internal class GroupDrag(private val dnd: TabBarDnd, private val group: String) 
             val unit = unitsAtStart[index]
             when (t) {
                 is Target.Strip -> if (t.dnd === dnd) {
-                    if (unchanged) backExpanded() else dnd.commitGroupOrder(groups, flat, expand)
+                    // a partly shown group is partly shown again, with the same peek (the selected tab, put back below)
+                    if (unchanged) backExpanded() else dnd.commitGroupOrder(origGroups, flat, expand)
                     dnd.adapter.reselect(selected)
                 }
                 else {

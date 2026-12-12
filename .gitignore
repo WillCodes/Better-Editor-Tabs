@@ -9,5 +9,6 @@ SPEC.md
 
 # Working docs and local-only tests (not committed)
 PLAN.md
+PLAN-*.md
 SPIKE.md
 src/test/

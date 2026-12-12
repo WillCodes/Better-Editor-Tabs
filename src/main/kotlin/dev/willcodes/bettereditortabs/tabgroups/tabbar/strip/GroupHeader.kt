@@ -163,6 +163,9 @@ internal class GroupHeader(val groupId: String, private val style: () -> StripSt
     companion object {
         private const val GAP = 4
         private const val V_INSET = 4
+
+        /** The gap on each side of a pill inside its slot ([pillLength] includes both): where the painted pill starts in its slot. */
+        fun sideGap(): Int = JBUI.scale(GAP)
     }
 }
 

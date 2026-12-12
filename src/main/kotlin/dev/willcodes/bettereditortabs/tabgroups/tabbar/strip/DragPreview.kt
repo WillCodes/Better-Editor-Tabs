@@ -115,20 +115,34 @@ internal class DragPreview(tabs: JBEditorTabs) {
     /**
      * Places the drop slot over the current rectangles of the gap's tabs and pills, taken from [units] (empty rectangles are
      * scrolled out of view). Returns true if the slot is showing, i.e. the pills have to be raised above it again.
+     *
+     * A pill is covered by its own slot ([StripUnit.Pill.slot]): in a side strip it is narrower than its row, so it stays a run of its
+     * own beside the full-width runs of the group's tabs (a count is narrow there as well) rather than being merged with them. There
+     * the slot starts at the strip's edge but the pill is drawn a gap further in, so the placeholder of a pill's run, and of
+     * [extraRuns] when [extraRunsArePills], starts where the pill does ([DragGap.setRuns]).
      */
-    fun layoutGap(horizontal: Boolean, units: () -> List<StripUnit>, extraRuns: List<Rectangle> = emptyList()): Boolean {
+    fun layoutGap(
+        horizontal: Boolean,
+        units: () -> List<StripUnit>,
+        extraRuns: List<Rectangle> = emptyList(),
+        extraRunsArePills: Boolean = false,
+    ): Boolean {
         if (gapFiles.isEmpty() && gapPills.isEmpty() && extraRuns.isEmpty()) {
             gap.setRuns(emptyList())
             return false
         }
+        val pillSlots = HashSet<Rectangle>()
         val rects = units().mapNotNull { u ->
             when (u) {
                 is StripUnit.Tab -> if (u.file in gapFiles) u.rect else null
-                is StripUnit.Pill -> if (u.groupId in gapPills) u.rect else null
+                is StripUnit.Pill -> if (u.groupId in gapPills) u.slot.also { pillSlots += Rectangle(it) } else null
                 is StripUnit.Count -> if (u.groupId in gapPills) u.rect else null
             }
         }
-        gap.setRuns(GapRuns.merge(rects, horizontal) + extraRuns)
+        val runs = GapRuns.merge(rects, horizontal)
+        val inset = if (horizontal) 0 else GroupHeader.sideGap()
+        val leads = runs.map { if (it in pillSlots) inset else 0 } + extraRuns.map { if (extraRunsArePills) inset else 0 }
+        gap.setRuns(runs + extraRuns, leads)
         return true
     }
 }

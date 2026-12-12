@@ -8,6 +8,7 @@ import com.intellij.util.ui.JBUI
 import dev.willcodes.bettereditortabs.tabgroups.model.strip.PartialExpand
 import dev.willcodes.bettereditortabs.tabgroups.model.strip.PillHosting
 import dev.willcodes.bettereditortabs.tabgroups.model.strip.PillRows
+import dev.willcodes.bettereditortabs.tabgroups.model.strip.StripDragGeometry
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.GroupDecoration
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.platform.PlatformInternals
 import java.awt.Rectangle
@@ -37,6 +38,11 @@ internal class StripGeometry(
     private val rowHeightOf: (TabLabel) -> Int = { it.height },
     /** The group is an empty instance (its pill stands alone). */
     private val isEmptyGroup: (String) -> Boolean = { false },
+    /**
+     * The editor stays showing although every tab is hidden (a drag that took the last tab or group out of the strip keeps it): the strip
+     * is then not widened for long pills ([emptyStrip]), as nothing paints the wider strip over the editor.
+     */
+    private val editorKept: () -> Boolean = { false },
 ) {
     fun stripThickness(horizontal: Boolean): Int {
         val fit = tabs.headerFitSize
@@ -54,10 +60,13 @@ internal class StripGeometry(
         }
     }
 
-    /** The strip rectangle in the all-hidden state: as thick as the pills need (side placements stack them). */
+    /**
+     * The strip rectangle in the all-hidden state: as thick as the pills need (side placements stack them), unless the editor is kept
+     * showing beside it ([editorKept]); then it keeps its own thickness and a longer pill is cut at it, like a pill in a tab's row.
+     */
     fun emptyStrip(position: JBTabsPosition): Rectangle {
         val r = stripRect(position)
-        if (position == JBTabsPosition.left || position == JBTabsPosition.right) {
+        if ((position == JBTabsPosition.left || position == JBTabsPosition.right) && !editorKept()) {
             val need = layout.assignments.filter { it.label == null }.maxOfOrNull { it.length } ?: return r
             if (need > r.width) {
                 r.width = need
@@ -175,7 +184,13 @@ internal class StripGeometry(
                 val heights = { l: List<SpaceItem> -> l.map { if (it.header != null || it.count != null) row else it.length } }
                 val blocks = PillRows.blocks(bounds, heights(lead), heights(trail))
                 rects = items.zip(blocks).map { (item, block) ->
-                    val full = if (item.header != null || item.count != null) Rectangle(block.x, block.y, minOf(item.length, block.width), block.height) else block
+                    // a pill and a count take their own length of their row; the foreign gap the whole row, or only its width (a group's pill)
+                    val across = when {
+                        item.header != null || item.count != null -> item.length
+                        item.width > 0 -> item.width
+                        else -> block.width
+                    }
+                    val full = Rectangle(block.x, block.y, minOf(across, block.width), block.height)
                     PillHosting.PillRect(full, clip(full.intersection(viewport)), clip(block.intersection(viewport)))
                 }
             }
@@ -196,7 +211,14 @@ internal class StripGeometry(
             val all = Rectangle(0, 0, tabs.width, tabs.height)
             for (item in loose) {
                 val length = if (horizontal || item.header == null) item.length else rowHeight
-                val full = if (horizontal) Rectangle(at, strip.y, item.length, cross) else Rectangle(strip.x, at, item.length, length)
+                // a pill is cut at the row (the strip may be narrower than it, see emptyStrip); the foreign gap of an arriving group is as wide
+                // as its pill, capped likewise
+                val across = when {
+                    item.header != null -> minOf(item.length, strip.width)
+                    item.width > 0 -> minOf(item.width, strip.width)
+                    else -> item.length
+                }
+                val full = if (horizontal) Rectangle(at, strip.y, item.length, cross) else Rectangle(strip.x, at, across, length)
                 val row = if (horizontal) full else Rectangle(strip.x, at, strip.width, length)
                 at += if (horizontal) item.length else length
                 val r = PillHosting.PillRect(full, clip(full.intersection(all)), clip(row.intersection(all)))
@@ -248,16 +270,27 @@ internal class StripGeometry(
         }
         // the slot of a dragged tab or group shows no selection either (its label is still the selected one underneath)
         val t2 = t
+        // In a side strip the border line runs along the rows' edge on the editor's side, not along a run's own edge: a pill's slot is
+        // narrower than its row and starts at the row's leading x, so in Left placement it ends before the line (no band; the line
+        // stays drawn beside it), while in Right placement it starts on the line like a whole row does.
+        val rows = if (tabs.tabsPosition.isSide) sideRowsAcross(tabs.tabsPosition) else null
         for (run in preview.gap.currentRuns()) {
             val edge = when (tabs.tabsPosition) {
                 JBTabsPosition.top -> Rectangle(run.x, run.y + run.height - t2, run.width, t2)
                 JBTabsPosition.bottom -> Rectangle(run.x, run.y, run.width, t2)
-                JBTabsPosition.left -> Rectangle(run.x + run.width - t2, run.y, t2, run.height)
-                JBTabsPosition.right -> Rectangle(run.x, run.y, t2, run.height)
+                JBTabsPosition.left -> Rectangle((rows?.let { it.last + 1 } ?: (run.x + run.width)) - t2, run.y, t2, run.height)
+                JBTabsPosition.right -> Rectangle(rows?.first ?: run.x, run.y, t2, run.height)
             }
             result += PillCut(run, edge.intersection(run).let { if (it.width <= 0 || it.height <= 0) Rectangle() else it }, true)
         }
         return result
+    }
+
+    /** Side strips: the extent across the strip (x) of its rows, from the visible labels and the row of loose pills; null if there is none. */
+    private fun sideRowsAcross(position: JBTabsPosition): IntRange? {
+        val rects = tabs.getVisibleInfos().mapNotNullTo(ArrayList()) { tabs.getTabLabel(it)?.bounds }
+        if (layout.looseItems().isNotEmpty()) rects += emptyStrip(position)
+        return StripDragGeometry.crossBand(rects, false)
     }
 
     /**
@@ -280,7 +313,11 @@ internal class StripGeometry(
         fun pill(a: PillAssignment): StripUnit.Pill {
             val collapsed = groups.firstOrNull { it.id == a.header.groupId }?.collapsed ?: false
             val peek = groups.firstOrNull { it.id == a.header.groupId }?.peek?.takeIf { collapsed }
-            return StripUnit.Pill(a.header.groupId, Rectangle(areas[a.header]?.row ?: Rectangle()), collapsed, a.header, collapsed && isEmptyGroup(a.header.groupId), peek)
+            val area = areas[a.header]
+            return StripUnit.Pill(
+                a.header.groupId, Rectangle(area?.row ?: Rectangle()), collapsed, a.header, collapsed && isEmptyGroup(a.header.groupId), peek,
+                Rectangle(area?.visible ?: Rectangle()),
+            )
         }
         fun count(c: CountAssignment): StripUnit.Count = StripUnit.Count(c.groupId, Rectangle(all.counts[c.groupId]?.visible ?: Rectangle()))
         val hosted = IdentityHashMap<TabLabel, MutableList<PillAssignment>>()

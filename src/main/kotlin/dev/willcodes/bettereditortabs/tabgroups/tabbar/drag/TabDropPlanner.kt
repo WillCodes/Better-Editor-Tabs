@@ -228,19 +228,16 @@ internal class TabDropPlanner(private val dnd: TabBarDnd, private val hold: Drag
 
         /**
          * Where the space for a tab dragged in from another split opens ([StripDragSurface.setForeignGap]) for the slot [slot] of [cells]:
-         * in front of the cell that follows it. In front of an expanded group's pill that is in front of its first tab's pill space; between a
-         * pill and the tab behind it, behind the pills.
+         * in front of the cell that follows it. In front of a group's pill, collapsed or not: its first tab's leading side can also host
+         * the pills in front of it (an empty group's, a collapsed group's), and the slot is behind those. Between a pill and the tab behind
+         * it, behind the pills.
          */
         fun anchorFor(cells: List<StripCell<VirtualFile>>, slot: Int): ForeignAnchor {
             val next = cells.getOrNull(slot) ?: return ForeignAnchor.AtEnd
             val prev = cells.getOrNull(slot - 1)
             return when (next) {
                 is TabCell -> ForeignAnchor.BeforeTab(next.key, afterPills = prev is PillCell)
-                is PillCell -> if (next.collapsed) ForeignAnchor.BeforeCollapsedGroup(next.groupId) else {
-                    val first = cells.drop(slot + 1).firstOrNull { it is TabCell && it.groupId == next.groupId }
-                        ?: cells.drop(slot + 1).firstOrNull { it is TabCell }
-                    if (first is TabCell) ForeignAnchor.BeforeTab(first.key) else ForeignAnchor.AtEnd
-                }
+                is PillCell -> ForeignAnchor.BeforePill(next.groupId)
             }
         }
 

@@ -83,7 +83,10 @@ internal class TabBarAdapter(
         tabs, alive, collapse, animator, headers, counts, tint, preview, { drag }, { updateReservations() },
         { !tabs.isHideTabs && isShowing() }, { emptyPills.beforeGroups(it) },
     )
-    private val geometry: StripGeometry = StripGeometry(tabs, alive, layout, { applier.pillGroups }, preview, { spareRow.rect }, { verticalRows.rowHeight(it) }, { id -> id in collapse.emptyGroups() })
+    private val geometry: StripGeometry = StripGeometry(
+        tabs, alive, layout, { applier.pillGroups }, preview, { spareRow.rect }, { verticalRows.rowHeight(it) }, { id -> id in collapse.emptyGroups() },
+        { collapse.keepEditor || transit.state != null },
+    )
 
     /** The drag surface: drag preview, transit and the platform's drag state (see [StripDragSurface]). */
     val drag: StripDragSurface = StripDragSurface(
@@ -443,6 +446,9 @@ internal class TabBarAdapter(
 
     /** The row beside a separate pinned row that holds loose pills ([SpareRow]), or null (tests only). */
     internal fun spareRowRect(): java.awt.Rectangle? = spareRow.rect
+
+    /** The slots cut out of the strip's border and their bands, as [PillAwareTabsBorder] gets them (tests only). */
+    internal fun pillCuts(): List<PillCut> = geometry.pillCuts()
 
     /** The space reserved in the label of [file] for pills (leading, trailing); also read by the drag's opening slot (`TabDragSession`). */
     internal fun reservedSpace(file: VirtualFile): Pair<Int, Int>? =

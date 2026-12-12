@@ -25,7 +25,8 @@ private val LOG = logger<TabBarDnd>()
  *
  * A group that was dragged as its collapsed header comes back as it was: [expanding] is its id when it was expanded, and the
  * arrival plays the expand animation in the target (nothing else animates); [selectedBefore] is the tab that was selected when the
- * drag began (the drag moved the selection off the group), selected in the target again if it was one of the group's.
+ * drag began (the drag moved the selection off the group), selected in the target again if it was one of the group's. A partly shown
+ * group that moves arrives partly shown with the same peek (when it merges, if the instance there is collapsed), and the peek is selected.
  *
  * Order of work: leave the source model first (so no header/hidden tab refers to files that are about to be closed), open the
  * files in the target, re-order the target in one go, then hand the merged group to the target model.
@@ -122,18 +123,34 @@ internal fun TabBarDnd.moveNow(
     target.adapter.applyOrder(order)
     target.adapter.placeEmptyPills(EmptyPillSpots.derive(targetSequence))
     val mergedOpen = order.filter { it in merged }
+    // A partly shown group that moves arrives partly shown, with the same peek; the peek is selected there below, as a partial expand
+    // lasts only while its tab is the split's selected tab. A copy arrives as a linked instance does (the source keeps the partial expand).
+    val peek = group.peek?.takeIf { !copy && group.collapsed && it in files && it in mergedOpen }
     target.model.acceptGroup(
-        (targetGroups.firstOrNull { it.id == groupId } ?: group).copy(members = mergedOpen, collapsed = group.collapsed, peek = null), expanding, // arrives collapsed, no peek
+        (targetGroups.firstOrNull { it.id == groupId } ?: group).copy(members = mergedOpen, collapsed = group.collapsed, peek = peek),
+        expanding,
     )
+    // With an instance of the group in yet another split, the moved files join the group here as they open (linked files), so an
+    // instance exists, expanded, before the arrival is reported and the arrival merges into it. A group that had no instance here
+    // before the move still arrives as it was: collapsed, or partly shown with its peek.
+    if (!copy && !empty && targetGroups.none { it.id == groupId }) {
+        val now = target.model.groups()
+        val here = now.firstOrNull { it.id == groupId }
+        if (here != null && (here.collapsed != group.collapsed || here.peek != peek)) {
+            target.model.commit(now.map { if (it.id == groupId) it.copy(collapsed = group.collapsed, peek = peek) else it }, expanding)
+        }
+    }
     // the arriving empty pill is known to the target's strip only now: it stands at the drop place (a merge keeps the existing instance's)
     if (empty && existingUnit == null) target.adapter.placeEmptyPills(EmptyPillSpots.derive(targetSequence))
-    if (focus) focusArrival(targetWindow, if (selected != null && selected in files && !group.collapsed) selected else null)
+    if (focus) focusArrival(targetWindow, peek ?: if (selected != null && selected in files && !group.collapsed) selected else null)
+    else if (peek != null) target.adapter.reselect(peek) // selected there all the same, without taking the focus
     LOG.info("group $groupId ${if (copy) "copied" else "moved"}: ${files.size} files${if (empty) " (an empty instance)" else ""} to another split, merged=${existingUnit != null}")
 }
 
 /**
  * Like the platform's drop of a tab, the split a group was dropped into becomes the current one (new files open there, actions act on
- * it), with [selected] (the tab that was selected when the drag began, if it is one of the group's and the group is expanded) selected
+ * it), with [selected] (the tab that was selected when the drag began, if it is one of the group's and the group is expanded, or the
+ * peek of a partly shown group) selected
  * and focused. Closing the moved tabs in the source and the platform's own focus requests while the split or window is made can leave
  * the source current, so it is set again once the events the move queued have run. `EditorWindow.setAsCurrentWindow(boolean)` is
  * public and identical in 262 and 263.

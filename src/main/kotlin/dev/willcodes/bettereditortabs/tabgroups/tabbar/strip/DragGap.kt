@@ -25,6 +25,9 @@ import javax.swing.JComponent
 internal class DragGap(private val tabs: JBTabsImpl) : JComponent() {
     private var runs: List<Rectangle> = emptyList()
 
+    /** For each run, how far the Islands slot starts in from the run's left edge (see [setRuns]). */
+    private var leads: List<Int> = emptyList()
+
     init {
         isOpaque = false
         isFocusable = false
@@ -33,11 +36,18 @@ internal class DragGap(private val tabs: JBTabsImpl) : JComponent() {
 
     override fun contains(x: Int, y: Int): Boolean = false
 
-    /** Shows the gap over [newRuns] (tab-bar coordinates); empty hides it. */
-    fun setRuns(newRuns: List<Rectangle>) {
-        if (runs == newRuns) return
+    /**
+     * Shows the gap over [newRuns] (tab-bar coordinates); empty hides it. [newLeads] (one per run, missing = 0): how far in from a run's
+     * left edge the rounded Islands slot starts. A pill's slot in a side strip starts at the strip's edge while the pill itself is drawn a
+     * gap further in, so its placeholder starts where the pill does; the run itself (what the strip's border is cut by) is unchanged.
+     * Other themes fill the whole run.
+     */
+    fun setRuns(newRuns: List<Rectangle>, newLeads: List<Int> = emptyList()) {
+        val wantedLeads = newRuns.indices.map { newLeads.getOrElse(it) { 0 } }
+        if (runs == newRuns && leads == wantedLeads) return
         val old = bounds
         runs = newRuns.map { Rectangle(it) }
+        leads = wantedLeads
         var union: Rectangle? = null
         for (r in runs) union = union?.union(r) ?: Rectangle(r)
         val now = union ?: Rectangle()
@@ -54,13 +64,16 @@ internal class DragGap(private val tabs: JBTabsImpl) : JComponent() {
     /** The rectangles the slot covers now (tab-bar coordinates). */
     fun currentRuns(): List<Rectangle> = runs
 
+    /** How far in from the left edge of each of [currentRuns] the Islands slot starts (tests only). */
+    internal fun currentLeads(): List<Int> = leads
+
     override fun paintComponent(g: Graphics) {
         if (runs.isEmpty()) return
         val g2 = g.create() as Graphics2D
         try {
             g2.translate(-x, -y)
             val rounded = PlatformInternals.isRoundedTabDuringDrag()
-            for (r in runs) {
+            for ((i, r) in runs.withIndex()) {
                 val part = g2.create() as Graphics2D
                 try {
                     part.clipRect(r.x, r.y, r.width, r.height)
@@ -72,7 +85,8 @@ internal class DragGap(private val tabs: JBTabsImpl) : JComponent() {
                         val arc = JBUI.CurrentTheme.MainToolbar.Button.hoverArc().get()
                         val top = JBUI.scale(6)
                         val bottom = top * 2 + JBUI.scale(1)
-                        part.fillRoundRect(r.x, r.y + top, r.width, r.height - bottom, arc, arc)
+                        val lead = leads.getOrElse(i) { 0 }.coerceIn(0, r.width)
+                        part.fillRoundRect(r.x + lead, r.y + top, r.width - lead, r.height - bottom, arc, arc)
                     }
                     else {
                         part.fillRect(r.x, r.y, r.width, r.height)
