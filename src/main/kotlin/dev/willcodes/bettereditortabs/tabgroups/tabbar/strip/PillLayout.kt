@@ -14,25 +14,31 @@ import java.util.IdentityHashMap
 internal class PillAssignment(val header: GroupHeader, val label: TabLabel?, val leading: Boolean, val length: Int)
 
 /**
- * Where the space for a group or tab that is being dragged in from another split opens: before a tab, before a collapsed group's pill,
- * or at the end. [BeforeTab.afterPills]: behind the pills hosted on that tab's leading side (between a group's pill and its first tab,
- * or between a collapsed group's pill and the tab behind it); otherwise in front of them.
+ * Where the space for a group or tab that is being dragged in from another split opens: before a tab, before a group's pill, or at
+ * the end. [BeforeTab.afterPills]: behind the pills hosted on that tab's leading side (between a group's pill and its first tab, or
+ * between a collapsed group's pill and the tab behind it); otherwise in front of them. A tab's leading side can host several pills (an
+ * empty group's or a collapsed group's pill in front of the pill of the group that starts there), so a place between two of them is
+ * named by the pill behind it: [BeforePill], whatever that group's state.
  */
 internal sealed class ForeignAnchor {
     data class BeforeTab(val file: VirtualFile, val afterPills: Boolean = false) : ForeignAnchor()
-    data class BeforeCollapsedGroup(val groupId: String) : ForeignAnchor()
+    data class BeforePill(val groupId: String) : ForeignAnchor()
     object AtEnd : ForeignAnchor()
 }
 
 /**
  * The space [length] (along the strip) that a group or tab dragged in from another split takes in this strip, and where. [pinned]: it is
  * a pinned tab, which belongs to the pinned row when pinned tabs have a row of their own; everything else (an unpinned tab, a group) is
- * an unpinned item and belongs to the rows after it.
+ * an unpinned item and belongs to the rows after it. [width]: in a Left / Right strip, how wide the space is shown (a group's pill
+ * takes only its own length of the row it opens, capped at the row); 0 = the whole row, as for a tab. Top / Bottom strips ignore it.
  */
-internal class ForeignGap(val anchor: ForeignAnchor, val length: Int, val pinned: Boolean = false)
+internal class ForeignGap(val anchor: ForeignAnchor, val length: Int, val pinned: Boolean = false, val width: Int = 0)
 
-/** One element reserved next to a label (or in the empty strip): a pill (`header` set), a count pill ([count] = its group's id) or the foreign gap's space. */
-internal class SpaceItem(val header: GroupHeader?, val length: Int, val count: String? = null)
+/**
+ * One element reserved next to a label (or in the empty strip): a pill (`header` set), a count pill ([count] = its group's id) or the
+ * foreign gap's space, with its [ForeignGap.width] as [width].
+ */
+internal class SpaceItem(val header: GroupHeader?, val length: Int, val count: String? = null, val width: Int = 0)
 
 /**
  * The "+N" count of the partly shown group [groupId], right behind its peek, whose [label] hosts it. [length] is the space it
@@ -41,7 +47,10 @@ internal class SpaceItem(val header: GroupHeader?, val length: Int, val count: S
  */
 internal class CountAssignment(val groupId: String, val label: TabLabel, val length: Int)
 
-/** The foreign gap resolved against the current hosting: [label] null = in the empty strip. [before] null = at the front, unless [atEnd]. */
+/**
+ * The foreign gap resolved against the current hosting: [label] null = in the empty strip. [before] null = at the front, unless [atEnd].
+ * [width] is the gap's [ForeignGap.width].
+ */
 internal class Spacer(
     val label: TabLabel?,
     val leading: Boolean,
@@ -49,6 +58,7 @@ internal class Spacer(
     val atEnd: Boolean,
     val length: Int,
     val afterPills: Boolean = false,
+    val width: Int = 0,
 )
 
 /**
@@ -231,11 +241,11 @@ internal class PillLayout(
         return when (val a = f.anchor) {
             is ForeignAnchor.BeforeTab -> {
                 val label = infos.firstOrNull { it.`object` == a.file }?.let { tabs.getTabLabel(it) } ?: return null
-                Spacer(label, true, null, false, f.length, a.afterPills)
+                Spacer(label, true, null, false, f.length, a.afterPills, f.width)
             }
-            is ForeignAnchor.BeforeCollapsedGroup -> {
+            is ForeignAnchor.BeforePill -> {
                 val pill = list.firstOrNull { it.header.groupId == a.groupId } ?: return null
-                Spacer(pill.label, pill.leading, pill, false, f.length)
+                Spacer(pill.label, pill.leading, pill, false, f.length, width = f.width)
             }
             ForeignAnchor.AtEnd -> {
                 val last = infos.lastOrNull()?.let { tabs.getTabLabel(it) }
@@ -245,8 +255,8 @@ internal class PillLayout(
                 // and what arrives is unpinned: the platform's drop of an unpinned tab goes to the row after the pinned one, so the
                 // gap opens there, in the spare row, and not at the end of the pinned row.
                 val unpinnedAfterPinned = !f.pinned && SpareRow.pinnedRowApart(tabs) && infos.isNotEmpty() && infos.all { it.isPinned }
-                if (list.any { it.label == null } || unpinnedAfterPinned) Spacer(null, true, null, true, f.length)
-                else if (last != null) Spacer(last, false, null, true, f.length)
+                if (list.any { it.label == null } || unpinnedAfterPinned) Spacer(null, true, null, true, f.length, width = f.width)
+                else if (last != null) Spacer(last, false, null, true, f.length, width = f.width)
                 else null
             }
         }
@@ -287,7 +297,7 @@ internal class PillLayout(
             sp.atEnd || sp.afterPills -> items.size
             else -> 0
         }
-        items.add(at, SpaceItem(null, sp.length))
+        items.add(at, SpaceItem(null, sp.length, width = sp.width))
     }
 
     /** The file whose label hosts the pill of [groupId], and whether on its leading side (tests only). Null if the pill is not hosted. */

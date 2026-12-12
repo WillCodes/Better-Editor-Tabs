@@ -89,10 +89,12 @@ internal class LinkedJoins(
      * See [TabGroupsService.groupMovedIn]. The arrival is appended to the state's list, but [TabBarHost.groupsIn] must
      * list a split's groups in strip order (collapsed neighbours share a host tab and are drawn in list order), so the instances are put
      * in the order of their first members in the split's tab order: the tab bar has re-ordered the target's strip with everything
-     * visible before it reports the arrival.
+     * visible before it reports the arrival. A partly shown arrival ([GroupDecoration.peek]) stays partly shown if the instance here is
+     * collapsed (a new one, or the one it merges with).
      */
     fun groupMovedIn(split: SplitHandle, group: GroupDecoration) {
         state.acceptInstance(split, group.id, group.name, GroupColors.colorOf(group.color), group.members, group.collapsed)
+        group.peek?.let { state.showPartially(split, group.id, it) }
         val order = tabBar.logicalOrder(split)
         state.reorderInstances(split, instanceStripOrder(state.instancesIn(split).map { it.groupId to it.members.toList() }, order))
         saved.captureLater()

@@ -18,7 +18,8 @@ import java.awt.Rectangle
  * always shown as its collapsed header (the gap is pill-sized for an expanded group too, its tabs are out of the strip during
  * the drag), so [length] is what that header, or the tab, takes along its own strip ([horizontal]); it is right for any strip of the
  * same orientation. A strip of the other orientation measures differently (a width here is a number of rows there), so the natural
- * top / bottom length ([natural]) is kept as well, see [ForeignGapSession.lengthIn].
+ * top / bottom length ([natural]) is kept as well, see [ForeignGapSession.lengthIn]; it is also how wide a group's header is in the row it
+ * has in a side strip ([ForeignGapSession.widthIn]).
  */
 internal class DraggedGroupSize(val horizontal: Boolean, val length: Int, val natural: Int)
 
@@ -56,11 +57,12 @@ internal class ForeignGapSession {
         var units = other.buildUnits()
         val low = DropRules.leadingPinned(units)
         val room = lengthIn(other, size)
+        val width = widthIn(other, size)
         if (host !== other) {
             close()
             host = other
             boundary = DropRules.nearestBoundary(units.map { it.bounds }, other.horizontal, p, low)
-            units = open(other, units, room)
+            units = open(other, units, room, width)
         }
         repeat(SETTLE_STEPS) {
             val gap = other.adapter.drag.foreignGapRect() ?: return@repeat
@@ -71,7 +73,7 @@ internal class ForeignGapSession {
             )
             if (slot == boundary) return Opened(units, boundary)
             boundary = slot
-            units = open(other, units, room)
+            units = open(other, units, room, width)
         }
         return Opened(units, boundary)
     }
@@ -84,15 +86,22 @@ internal class ForeignGapSession {
         boundary = -1
     }
 
-    /** Opens the gap in [other] at [boundary]; returns the strip's units as they are laid out then. */
-    private fun open(other: TabBarDnd, units: List<MoveUnit<VirtualFile>>, room: Int): List<MoveUnit<VirtualFile>> {
+    /**
+     * Opens the gap in [other] at [boundary], [width] wide in a side strip (0 = the whole row); returns the strip's units as they are
+     * laid out then.
+     */
+    private fun open(other: TabBarDnd, units: List<MoveUnit<VirtualFile>>, room: Int, width: Int): List<MoveUnit<VirtualFile>> {
         val at = units.getOrNull(boundary)
         val anchor = when {
             at == null -> ForeignAnchor.AtEnd
-            at.collapsed -> ForeignAnchor.BeforeCollapsedGroup(at.groupId ?: return units)
-            else -> ForeignAnchor.BeforeTab(at.keys.firstOrNull() ?: return units)
+            // in front of the group's own pill, whatever its state: behind the pills that stand before the boundary on the same tab
+            at.groupId != null -> ForeignAnchor.BeforePill(at.groupId)
+            // behind the pills hosted on the tab's leading side (an empty group's) and not in front of them, where the boundary is
+            else -> ForeignAnchor.BeforeTab(
+                at.keys.firstOrNull() ?: return units, afterPills = units.getOrNull(boundary - 1)?.collapsed == true,
+            )
         }
-        other.adapter.drag.setForeignGap(anchor, room, false)
+        other.adapter.drag.setForeignGap(anchor, room, false, width)
         other.validateNow()
         other.stripScreenRect()?.let { reach = reach?.union(it) ?: Rectangle(it) }
         return other.buildUnits()
@@ -114,5 +123,12 @@ internal class ForeignGapSession {
             if (other.horizontal) return size.natural.coerceAtLeast(1)
             return other.rowLength().takeIf { it > 0 } ?: size.length.coerceAtLeast(1)
         }
+
+        /**
+         * How wide the group's gap is shown in [other]'s strip: in a side strip the header has a row of its own but takes only its natural
+         * length of it (the strip caps it at the row), whatever the orientation of the strip it comes from; a top / bottom strip opens no
+         * row, so there is no width (0).
+         */
+        fun widthIn(other: TabBarDnd, size: DraggedGroupSize): Int = if (other.horizontal) 0 else size.natural.coerceAtLeast(1)
     }
 }

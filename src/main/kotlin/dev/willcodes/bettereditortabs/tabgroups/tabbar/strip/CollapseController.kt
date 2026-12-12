@@ -100,12 +100,15 @@ internal class CollapseController(private val tabs: JBEditorTabs, private val wi
      * a collapsed group that stood right behind another group's tab keeps that tab as its anchor when the other group collapses
      * later. Then the place is the other group's place, so this follows that group's anchor, and so on, to a visible tab. The
      * remembered anchors are not rewritten, so when the other group expands again this group is back behind its tab.
+     * A partly shown group ends with its peek (and its count): what stood behind its tabs stands behind the peek, not at its own place
+     * in front of its pill.
      */
     fun anchorOf(groupId: String): VirtualFile? {
         var anchor = anchors[groupId]
         val seen = hashSetOf(groupId)
         while (anchor != null && anchor in hidden) {
             val owner = hiddenGroupOf[anchor] ?: break
+            peeks[owner]?.let { return it }
             if (!seen.add(owner)) return null
             anchor = anchors[owner]
         }
