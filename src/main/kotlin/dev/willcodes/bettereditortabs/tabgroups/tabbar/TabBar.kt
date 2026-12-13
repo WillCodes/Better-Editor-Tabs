@@ -152,8 +152,9 @@ import dev.willcodes.bettereditortabs.tabgroups.tabbar.strip.TabBarAdapter
  * when a group grows at its end, a pill that stood behind its old last tab stands behind the new one ([placeEmptyGroup] too).
  * Held at its own trailing slot, the only tab of a group leaves it like any member (`OwnGroupStay`), and the slot right
  * behind an empty pill in front of another group is a slot of its own (a pill is crossed as soon as the pointer enters it, like a tab: `DropSlots.select`). The overflow list
- * has no row for it. With "Sort tabs alphabetically" the pill stands among the groups by name. A split with no tab at all shows
- * the pill in its otherwise empty strip when the platform shows that strip. Limit: when a collapsed group's pill stood right behind
+ * has no row for it. With "Sort tabs alphabetically" the pill stands among the groups by name, and goes back to its place in the
+ * manual order when sorting is switched off ([manualPlaces], stored with the manual order). A split with no tab at all shows the pill
+ * in its otherwise empty strip when the platform shows that strip. Limit: when a collapsed group's pill stood right behind
  * the last tab of a group that then empties through several closes, the two pills can swap places.
  *
  * # Temporary splits
@@ -498,12 +499,26 @@ class TabBar(private val project: Project) : Disposable {
     /**
      * [files] is [split]'s manual order as stored before a restart. Call it before the split's groups are refreshed: when the
      * plugin starts sorting the split it remembers this order instead of the current (sorted) one; when sorting is off, the next
-     * refresh puts the tabs in this order. Needs an attached [host]; a no-op otherwise.
+     * refresh puts the tabs in this order. [places]: where the pills of empty groups stood in it, as numbers of tabs of [files] in front
+     * of each, in the order they stood. Needs an attached [host]; a no-op otherwise.
      */
-    fun setManualOrder(split: SplitHandle, files: List<VirtualFile>) {
+    fun setManualOrder(split: SplitHandle, files: List<VirtualFile>, places: Map<String, Int> = emptyMap()) {
         if (host == null) return
-        registry.barFor(split)?.adapter?.seedManualOrder(files)
+        val pills = LinkedHashMap<String, VirtualFile?>()
+        for ((id, place) in places) pills[id] = files.getOrNull(place.coerceAtMost(files.size) - 1)
+        registry.barFor(split)?.adapter?.seedManualOrder(files, pills)
     }
+
+    /**
+     * While the plugin sorts [split] alphabetically, the pills of its empty groups in the manual order ([manualOrder]): the tab each stood
+     * behind there (null: in front of every tab), in the order they stood; they go back there when sorting is switched off. Empty
+     * otherwise.
+     */
+    fun manualPlaces(split: SplitHandle): Map<String, VirtualFile?> =
+        if (host == null) emptyMap() else registry[split.window]?.adapter?.manualPlaces().orEmpty()
+
+    /** True while the plugin sorts [split] alphabetically ("Sort tabs alphabetically" is on and the split has groups). */
+    fun sortsAlphabetically(split: SplitHandle): Boolean = host != null && registry.barFor(split)?.adapter?.ownsSort == true
 
     /** True if [file] has a pinned tab in [split]; false if it is not open there. */
     fun isPinned(split: SplitHandle, file: VirtualFile): Boolean {

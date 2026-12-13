@@ -11,12 +11,15 @@ data class CurrentSplit(val key: SplitKey, val files: List<String>)
  * What to do for the split at index [current] of the list given to [RestorePlanner.plan]: re-order its tabs to [order] (every open
  * file of the split, exactly once), then create [instances] (strip order, only members that reopened, none empty). [manualOrder]: the
  * stored manual order of an alphabetically sorted split, restricted to the files that reopened; empty if none was stored.
+ * [manualPlaces]: the places of the empty instances' pills in [manualOrder] (numbers of its tabs in front), counted in the tabs that
+ * reopened, for the instances restored empty.
  */
 data class PlannedSplit(
     val current: Int,
     val order: List<String>,
     val instances: List<StoredInstance>,
     val manualOrder: List<String> = emptyList(),
+    val manualPlaces: Map<String, Int> = emptyMap(),
 )
 
 /** [groups]: the identities that stay (referenced by a planned instance); [splits]: one entry per matched split. */
@@ -66,7 +69,12 @@ object RestorePlanner {
             val listed = s.order.filter { it in openSet }.distinct()
             val listedSet = listed.toSet()
             val manual = s.manualOrder.filter { it in openSet }.distinct()
-            splits += PlannedSplit(ci, listed + open.filter { it !in listedSet }, instances, manual)
+            val restoredEmpty = instances.filter { it.members.isEmpty() }.mapTo(HashSet()) { it.groupId }
+            val manualPlaces = LinkedHashMap<String, Int>()
+            if (manual.isNotEmpty()) for ((id, p) in s.manualPlaces) {
+                if (id in restoredEmpty) manualPlaces[id] = s.manualOrder.take(p.coerceAtLeast(0)).filter { it in openSet }.distinct().size
+            }
+            splits += PlannedSplit(ci, listed + open.filter { it !in listedSet }, instances, manual, manualPlaces)
         }
         restoreStrays(stored, current, matches.keys, known, splits)
         val used = splits.flatMapTo(HashSet()) { p -> p.instances.map { it.groupId } }

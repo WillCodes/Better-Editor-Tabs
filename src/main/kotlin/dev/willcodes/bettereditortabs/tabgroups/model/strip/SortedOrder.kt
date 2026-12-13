@@ -97,4 +97,50 @@ object SortedOrder {
         }
         return result
     }
+
+    /**
+     * The manual order with the pills of empty groups in it: [manual] is the manual order remembered when the sort began (closed tabs
+     * included), [places] the tab of [manual] each pill stood behind (null: in front of every tab), in the order the pills stood. A
+     * pill whose tab is not in [manual] goes last.
+     */
+    fun <K> manualSequence(manual: List<K>, places: Map<String, K?>): List<StripItem<K>> {
+        if (places.isEmpty()) return manual.map { StripItem.Tab(it) }
+        val known = manual.toHashSet()
+        val front = ArrayList<String>()
+        val behind = HashMap<K, MutableList<String>>()
+        val last = ArrayList<String>()
+        for ((id, anchor) in places) when {
+            anchor == null -> front += id
+            anchor in known -> behind.getOrPut(anchor) { ArrayList() } += id
+            else -> last += id
+        }
+        val result = ArrayList<StripItem<K>>(manual.size + places.size)
+        for (id in front) result += StripItem.EmptyPill(id)
+        val placed = HashSet<K>()
+        for (k in manual) {
+            result += StripItem.Tab(k)
+            if (placed.add(k)) behind[k]?.forEach { result += StripItem.EmptyPill(it) }
+        }
+        for (id in last) result += StripItem.EmptyPill(id)
+        return result
+    }
+
+    /**
+     * Where the pills [places] (see [manualSequence]) stand once the sort is no longer ours: behind the tab they stood behind in
+     * [manual] if it is still open ([isOpen]), else behind the nearest open tab in front of it in [manual] (null: none, in front of every
+     * tab). In the order of the manual sequence, so pills that end up behind one tab keep the order they had.
+     */
+    fun <K> manualSpots(manual: List<K>, places: Map<String, K?>, isOpen: (K) -> Boolean): LinkedHashMap<String, K?> =
+        EmptyPillSpots.derive(manualSequence(manual, places).filter { it !is StripItem.Tab || isOpen(it.key) })
+
+    /** For every pill of [sequence], the number of tabs in front of it, in sequence order. */
+    fun <K> pillPlaces(sequence: List<StripItem<K>>): LinkedHashMap<String, Int> {
+        val result = LinkedHashMap<String, Int>()
+        var tabs = 0
+        for (item in sequence) when (item) {
+            is StripItem.Tab -> tabs++
+            is StripItem.EmptyPill -> result[item.groupId] = tabs
+        }
+        return result
+    }
 }

@@ -40,13 +40,16 @@ data class StoredInstance(val groupId: String, val members: List<String>, val co
  * One split with group instances. [key] is the encoded [SplitKey]; [order] is the split's whole *logical* tab order (every open tab,
  * the hidden tabs of a collapsed group at its header's place), because the platform reopens hidden tabs at the end of the strip;
  * [instances] are in strip order. [manualOrder]: while the plugin sorts the split alphabetically, the manual order the strip
- * goes back to when sorting is switched off, so it survives a restart; empty otherwise.
+ * goes back to when sorting is switched off, so it survives a restart; empty otherwise. [manualPlaces]: with it, where the pills of
+ * empty instances stand in that order (the number of [manualOrder] entries in front of each, in the order the pills stand); empty in
+ * files written before this existed, and then the pills stay where the sort put them.
  */
 data class StoredSplit(
     val key: String,
     val order: List<String>,
     val instances: List<StoredInstance>,
     val manualOrder: List<String> = emptyList(),
+    val manualPlaces: Map<String, Int> = emptyMap(),
 ) {
     fun splitKey(): SplitKey = SplitKey.decode(key) ?: SplitKey("?", "")
 

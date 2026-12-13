@@ -142,6 +142,8 @@ internal fun TabBarDnd.moveNow(
     }
     // the arriving empty pill is known to the target's strip only now: it stands at the drop place (a merge keeps the existing instance's)
     if (empty && existingUnit == null) target.adapter.placeEmptyPills(EmptyPillSpots.derive(targetSequence))
+    // placed after the target's refresh, so a target the plugin sorts has not sorted it among its groups yet
+    if (empty) target.adapter.recheckSort()
     if (focus) focusArrival(targetWindow, peek ?: if (selected != null && selected in files && !group.collapsed) selected else null)
     else if (peek != null) target.adapter.reselect(peek) // selected there all the same, without taking the focus
     LOG.info("group $groupId ${if (copy) "copied" else "moved"}: ${files.size} files${if (empty) " (an empty instance)" else ""} to another split, merged=${existingUnit != null}")
