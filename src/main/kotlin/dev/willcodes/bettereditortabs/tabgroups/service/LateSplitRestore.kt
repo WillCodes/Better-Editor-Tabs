@@ -116,6 +116,16 @@ internal class LateSplitRestore(
         if (saved.pending.splits.isEmpty()) end()
     }
 
+    /**
+     * Stops waiting at once and forgets the held-back files (a working context replaces the editors the startup restore was for: those
+     * files are being closed, and the windows that open next belong to the context).
+     */
+    fun cancel() {
+        deferredOpened.clear()
+        end()
+        if (saved.pending.splits.isNotEmpty()) saved.setPending(StoredGroups.EMPTY)
+    }
+
     /** The waiting time is over: the stored splits nobody claimed are dropped, and the linked-file rule gets the files it was holding back. */
     private fun expire() {
         if (saved.pending.splits.isEmpty()) return

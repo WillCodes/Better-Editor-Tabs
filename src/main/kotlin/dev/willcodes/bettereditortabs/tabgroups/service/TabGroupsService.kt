@@ -20,6 +20,8 @@ import dev.willcodes.bettereditortabs.tabgroups.model.groups.GroupStash
 import dev.willcodes.bettereditortabs.tabgroups.model.groups.GroupsState
 import dev.willcodes.bettereditortabs.tabgroups.model.groups.TabGroup
 import dev.willcodes.bettereditortabs.tabgroups.model.groups.nextColor
+import dev.willcodes.bettereditortabs.tabgroups.model.persist.StoredGroup
+import dev.willcodes.bettereditortabs.tabgroups.model.persist.toStored
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.GroupDecoration
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.HeaderRef
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.SplitHandle
@@ -28,6 +30,7 @@ import dev.willcodes.bettereditortabs.tabgroups.tabbar.TabBar
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.TabBarHost
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.splits.SplitIdentity
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.splits.SplitInfo
+import org.jdom.Element
 import java.awt.Point
 import java.awt.event.MouseEvent
 import javax.swing.JComponent
@@ -50,6 +53,10 @@ import java.util.UUID
  * Tab, a preview tab promoted; never a preview tab or a restored tab) goes through the linked-file rule first (a file grouped in one split joins its group when opened in another) and then through the rules
  * ([AutoGroupRules.applyRules]); the popup sets a group's rule with [applyRule], which may offer to move the tabs that match already;
  * [applyRulesToOpenTabs] applies every rule to the open tabs on demand.
+ *
+ * Working contexts (a branch switch saves the current one and loads the branch's; the provider in `context/` only calls the functions
+ * here): [saveContext] writes the groups without the stash, [clearContext] removes them silently, [loadContext] restores a context's
+ * groups onto its reopened tabs once its editors are back ([ContextSwitch]). The stash is project-wide and never part of a context.
  *
  * Groups that come back: the stash (snapshots of closed groups, apart from [GroupsState], saved with it and
  * usable before the startup restore) and the records of deleted groups that Reopen Closed Tab brings back live in [GroupComeback]; the
@@ -83,6 +90,7 @@ class TabGroupsService(private val project: Project) : Disposable, TabBarHost, P
         target = { from ->
             tabBar.recentSplits().firstOrNull { it != from && !tabBar.isTemporary(it) && tabBar.logicalOrder(it).isNotEmpty() }
         },
+        quiet = { contextSwitch.isActive },
     )
 
     /** Delete Group. */
@@ -122,6 +130,18 @@ class TabGroupsService(private val project: Project) : Disposable, TabBarHost, P
             groupsRestore.applyPlan(plan, splits)
         },
         joinLinked = { split, files -> linked.joinLinkedThenRules(split, files) },
+    )
+
+    /** A working context being switched (see [clearContext]). Internal for tests. */
+    internal val contextSwitch: ContextSwitch = ContextSwitch(
+        project,
+        dropLive = ::dropAllGroups,
+        endStartup = {
+            saved.markRestored()
+            lateRestore.cancel()
+        },
+        restore = { groups -> groupsRestore.restoreFrom(groups, SplitIdentity.allSplits(project)) },
+        acknowledge = { tabBar.acknowledgeOpenTabs() },
     )
 
     // ---- queries -----------------------------------------------------------------------------------------------------------
@@ -437,6 +457,51 @@ class TabGroupsService(private val project: Project) : Disposable, TabBarHost, P
      */
     internal fun restore(splits: List<SplitInfo>) = groupsRestore.restore(splits)
 
+    // ---- working contexts (the provider in context/ calls these; see ContextSwitch) -------------------------------------------
+
+    /** False with the Classic UI, where the plugin is inert: its groups then take no part in working contexts. */
+    private val followsContexts: Boolean get() = TabBar.isSupported
+
+    /**
+     * The IDE saves a working context: the groups go into [element] (identities with rules, and per split the instances, collapsed
+     * state, the places of empty groups and the tab order; never the stash). A pure read, nothing changes (the IDE also saves a context
+     * just to keep a snapshot). Before the startup restore the loaded state is written; while a switch is running, the groups it is
+     * restoring. EDT.
+     */
+    fun saveContext(element: Element) {
+        if (!followsContexts) return
+        GroupsPersistence.writeContext(contextSwitch.loading ?: saved.forContext(), element)
+    }
+
+    /**
+     * The IDE clears the working context (it closes every editor and loads another context next, or nothing): every group goes
+     * silently, with no empty-group question, nothing recorded for Reopen Closed Tab and nothing stashed; the stash stays as it is.
+     * The editors may be closed already or still open. See [ContextSwitch]. EDT.
+     */
+    fun clearContext() {
+        if (!followsContexts) return
+        val ruled = state.groups.filter { it.hasEnabledRule }.map { StoredGroup(it.id, it.name, it.color.name, it.rule?.toStored()) }
+        contextSwitch.clear(ruled)
+    }
+
+    /**
+     * The IDE loads a working context that has group data in [element]: its groups are restored onto the reopened tabs once the context's
+     * editors are back, as after a restart (not animated, no rules, no linked-file joins for the restored tabs). See [ContextSwitch]. EDT.
+     */
+    fun loadContext(element: Element) {
+        if (!followsContexts) return
+        contextSwitch.load(GroupsPersistence.readContext(element))
+    }
+
+    /** Every group goes at once, without questions; the strips that are still there show no group, and no placeholder is left. */
+    private fun dropAllGroups() {
+        val splits = state.splits()
+        state.clear()
+        for (split in splits) refresh(split, animate = false)
+        tabBar.closePlaceholders()
+        saved.capture()
+    }
+
     /** The project is about to be saved and closed: the saved state is taken now and kept (see [SavedGroups.freeze]). */
     internal fun prepareForClose() {
         saved.freeze()
@@ -480,14 +545,18 @@ class TabGroupsService(private val project: Project) : Disposable, TabBarHost, P
      * Files opened in [split] that are members of a group in another split join that group here ([joinLinked]); the
      * files that are still ungrouped then go through the rules ([AutoGroupRules.applyRules]). While [split]
      * could still be restored from a pending stored split (a late detached window, see [restore]) its files are held back until the
-     * restore check has run, so a restored window is not first filled by the linked-file rule.
+     * restore check has run, so a restored window is not first filled by the linked-file rule. Nothing happens while a working
+     * context is switched: the tabs that open then are the context's (see [ContextSwitch]).
      */
     override fun tabsOpened(split: SplitHandle, files: List<VirtualFile>) {
+        if (contextSwitch.isActive) return // tabs of a working context being restored
         if (!lateRestore.tabsOpened(split, files)) linked.joinLinkedThenRules(split, files)
     }
 
     /** A preview tab became a normal tab: the linked-file rule and then the rules look at it, as for a file opened normally. */
-    override fun tabMadePermanent(split: SplitHandle, file: VirtualFile) = linked.joinLinkedThenRules(split, listOf(file))
+    override fun tabMadePermanent(split: SplitHandle, file: VirtualFile) {
+        if (!contextSwitch.isActive) linked.joinLinkedThenRules(split, listOf(file))
+    }
 
     /** A tab was closed or pinned. */
     override fun tabClosed(split: SplitHandle, file: VirtualFile) = memberEvents.tabClosed(split, file)
@@ -523,7 +592,9 @@ class TabGroupsService(private val project: Project) : Disposable, TabBarHost, P
     }
 
     /** The user closes a temporary split that still holds empty groups: they move to the split used last, or are deleted, with a warning. */
-    override fun temporarySplitClosing(split: SplitHandle, groups: List<GroupDecoration>) = stranded.closing(split, groups)
+    override fun temporarySplitClosing(split: SplitHandle, groups: List<GroupDecoration>) {
+        if (!contextSwitch.isActive) stranded.closing(split, groups)
+    }
 
     /** True while a deleted group is recorded; keeps Reopen Closed Tab enabled when the platform's history is empty. Any thread. */
     override fun canReopenClosedGroup(): Boolean = comeback.hasClosedGroups

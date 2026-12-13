@@ -76,7 +76,7 @@ import dev.willcodes.bettereditortabs.tabgroups.tabbar.strip.TabBarAdapter
  *     splits/          restart-stable split identity and the "splits restored" signal; TemporarySplits / PlaceholderFile:
  *                      the hidden placeholder tab that keeps a split alive while it holds only empty groups (see "Temporary splits" below)
  *     platform/        PlatformInternals: every reflective access, documented one by one, with a start-up self-check
- *   service/, ui/, actions/, rules/, settings/             callers: they may import only the public types of tabbar/ (and splits/)
+ *   service/, ui/, actions/, rules/, settings/, context/   callers: they may import only the public types of tabbar/ (and splits/)
  *     service/         TabGroupsService (state + operations, the TabBarHost, and the project's PersistentStateComponent in the
  *                      workspace file: GroupsPersistence converts the model to XML beans, the listeners restore at startup, save before
  *                      close and follow renames and moves), GroupComeback (the stash of closed groups, and the records of
@@ -86,6 +86,9 @@ import dev.willcodes.bettereditortabs.tabgroups.tabbar.strip.TabBarAdapter
  *     ui/popup/        the group popup: GroupPopup (open, place, close), GroupPopupContent (sections), PopupPlacement;
  *                      TabListPopup, the hover list of a collapsed group
  *     actions/         -> service/ and ui/
+ *     context/         TabGroupsContextProvider: the groups saved and restored with the IDE's working contexts (a branch switch);
+ *                      the only code that uses the tasks API, registered by the optional bettereditortabs-tasks.xml; -> service/
+ *                      (TabGroupsService.saveContext / clearContext / loadContext, the switch itself is service/ContextSwitch)
  * ```
  *
  * Rules:
@@ -528,6 +531,17 @@ class TabBar(private val project: Project) : Disposable {
     /** The right-clicked tab if a tab context menu is showing in [split], otherwise the selected tab. */
     fun contextFile(split: SplitHandle): VirtualFile? = StripReader.contextFile(split.window)
 
+    /**
+     * The tabs open in every split now are known to the host already: the new-tab placement reports none of them through
+     * [TabBarHost.tabsOpened], also not in a report that is queued at this moment, and does not move them. For tabs the host restores
+     * itself (a working context that was loaded); files opened afterwards are reported as usual. No-op without a host. EDT.
+     */
+    fun acknowledgeOpenTabs() {
+        if (host == null) return
+        sync() // a split that has no bar yet gets one, and its first files are acknowledged with the others
+        for (bar in registry.bars()) bar.acknowledgeOpened()
+    }
+
     /** The subset of [files] that is open in [split] (tabs hidden by collapsed groups included), in the given order. */
     fun openTabs(split: SplitHandle, files: List<VirtualFile>): List<VirtualFile> = TabClose.openTabs(split.window, files)
 
@@ -590,7 +604,8 @@ class TabBar(private val project: Project) : Disposable {
     /**
      * Closes the placeholder of every temporary split quietly, so that the editor layout the platform saves with the project
      * does not mention them (the platform stores every tab, and an in-memory file cannot be reopened). The groups are not asked about
-     * or moved: this is for the project's close, after the host has captured its state. EDT.
+     * or moved: this is for the project's close, after the host has captured its state, and for a working context being cleared, after
+     * the host has dropped its groups. EDT.
      */
     fun closePlaceholders() {
         ThreadingAssertions.assertEventDispatchThread()

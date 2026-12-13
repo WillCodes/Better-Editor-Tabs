@@ -31,6 +31,8 @@
     <depends>com.intellij.modules.platform</depends>
     <!-- Close Unmodified Tabs is registered by the VCS module, so its override only loads where that module exists. -->
     <depends optional="true" config-file="bettereditortabs-vcs.xml">com.intellij.modules.vcs</depends>
+    <!-- Working contexts (saved and restored on a branch switch); the groups follow them only where the IDE has the feature. -->
+    <depends optional="true" config-file="bettereditortabs-tasks.xml">com.intellij.modules.tasks</depends>
 
     <!-- User-visible strings live in src/main/resources/messages/BetterEditorTabsBundle.properties -->
     <resource-bundle>messages.BetterEditorTabsBundle</resource-bundle>

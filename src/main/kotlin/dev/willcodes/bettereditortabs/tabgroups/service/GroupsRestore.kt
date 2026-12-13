@@ -17,8 +17,9 @@ import dev.willcodes.bettereditortabs.tabgroups.tabbar.splits.SplitInfo
 /**
  * The startup restore for [TabGroupsService], which delegates to it: [restore] matches the stored splits
  * to the live ones once, and [applyPlan] puts a plan's order and instances into the state (also used by [LateSplitRestore] for detached
- * windows that appear later). Shares the service's [state]; [refresh] and [arrange] are the service's own (the Boolean is `animate`),
- * [attach] attaches the host, [startLate] hands the stored splits nobody claimed to [LateSplitRestore.start]. EDT only.
+ * windows that appear later, and by [restoreFrom] for the groups of a working context). Shares the service's [state]; [refresh] and
+ * [arrange] are the service's own (the Boolean is `animate`), [attach] attaches the host, [startLate] hands the stored splits nobody
+ * claimed to [LateSplitRestore.start]. EDT only.
  */
 internal class GroupsRestore(
     private val project: Project,
@@ -36,7 +37,7 @@ internal class GroupsRestore(
         if (saved.restored) return
         val stored = saved.stored()
         saved.markRestored()
-        val current = splits.map { s -> CurrentSplit(s.key, s.files.map { it.url }) }
+        val current = currentOf(splits)
         val plan = RestorePlanner.plan(stored, current) // the stash is not part of it: it survives a restart whatever reopened
         val pending = RestorePlanner.pending(stored, current, detachedOnly = true)
         if (plan.splits.isNotEmpty() || pending.splits.isNotEmpty()) attach()
@@ -44,6 +45,20 @@ internal class GroupsRestore(
         applyPlan(plan, splits)
         saved.capture()
     }
+
+    /**
+     * Restores [stored] (the groups of a working context that was just loaded) onto [splits] by the rules of the startup restore,
+     * whether or not that has run: matched by reopened files, only the tabs that reopened, empty kept instances at their places, not
+     * animated. Splits that already have instances are left alone. The stash is not touched.
+     */
+    fun restoreFrom(stored: StoredGroups, splits: List<SplitInfo>) {
+        val plan = RestorePlanner.plan(stored, currentOf(splits))
+        if (plan.splits.isNotEmpty()) attach()
+        applyPlan(plan, splits)
+        saved.capture()
+    }
+
+    private fun currentOf(splits: List<SplitInfo>) = splits.map { s -> CurrentSplit(s.key, s.files.map { it.url }) }
 
     /** Applies a [plan] made for [splits] (the index of a planned split is its place in the list): order, instances, refresh without animation. */
     fun applyPlan(plan: RestorePlan, splits: List<SplitInfo>) {

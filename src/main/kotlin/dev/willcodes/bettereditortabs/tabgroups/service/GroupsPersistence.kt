@@ -1,6 +1,8 @@
 package dev.willcodes.bettereditortabs.tabgroups.service
 
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.util.xmlb.XmlSerializer
 import com.intellij.util.xmlb.annotations.Attribute
 import com.intellij.util.xmlb.annotations.Tag
 import com.intellij.util.xmlb.annotations.XCollection
@@ -16,6 +18,7 @@ import dev.willcodes.bettereditortabs.tabgroups.model.persist.StoredStash
 import dev.willcodes.bettereditortabs.tabgroups.model.persist.toStored
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.SplitHandle
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.splits.SplitInfo
+import org.jdom.Element
 
 /**
  * The XML form of the project's groups in the workspace file: `<component name="BetterEditorTabsGroups">`. Plain beans with
@@ -152,6 +155,22 @@ internal object GroupsPersistence {
 
     fun stashFromStored(stored: List<StoredStash>): List<StashEntry> =
         stored.map { StashEntry(it.id, it.groupId, it.name, colorFromName(it.color), it.files, it.stashedAt, it.rule?.toRule()) }
+
+    /**
+     * Writes [stored] into a working context's [element], in the form of the workspace file (without the stash, which is project-wide;
+     * defaults are written too: the filter that leaves them out is not public API).
+     */
+    fun writeContext(stored: StoredGroups, element: Element) =
+        XmlSerializer.serializeInto(toBean(stored.copy(stash = emptyList())), element)
+
+    /** The groups a working context's [element] holds ([writeContext]); nothing if it cannot be read. */
+    fun readContext(element: Element): StoredGroups = try {
+        toStored(GroupsStateBean().also { XmlSerializer.deserializeInto(it, element) }).copy(stash = emptyList())
+    }
+    catch (e: Exception) {
+        logger<GroupsPersistence>().warn("Could not read the tab groups of a working context", e)
+        StoredGroups.EMPTY
+    }
 
     fun toBean(stored: StoredGroups): GroupsStateBean {
         val bean = GroupsStateBean()

@@ -18,7 +18,10 @@ dependencies {
         intellijIdea("2026.2.4")
         testFramework(TestFrameworkType.Platform)
 
-        // Add plugin dependencies for compilation here (none needed yet):
+        // Working contexts: `WorkingContextProvider` (the context/ package, loaded through the optional com.intellij.modules.tasks
+        // dependency). In 2026.2 a module of the platform; the tests also need its implementation (the providers, `WorkingContextManager`).
+        bundledModule("intellij.platform.tasks")
+        testBundledModule("intellij.platform.tasks.impl")
     }
 }
 
