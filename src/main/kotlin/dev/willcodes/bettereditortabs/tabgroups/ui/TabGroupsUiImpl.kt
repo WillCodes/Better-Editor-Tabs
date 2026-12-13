@@ -40,6 +40,11 @@ class TabGroupsUiImpl(private val project: Project) : TabGroupsUi {
 
     override fun hoverEnded(header: HeaderRef) = tabList.hoverEnded(header)
 
+    override fun closePopups() {
+        tabList.cancel()
+        GroupPopup.discard(project)
+    }
+
     /** Modal warning naming the skipped files (at most [MAX_LISTED]), or saying that nothing could be restored. */
     override fun warnMissingFiles(groupName: String, missing: List<String>, restored: Int) {
         val message = if (restored <= 0) {

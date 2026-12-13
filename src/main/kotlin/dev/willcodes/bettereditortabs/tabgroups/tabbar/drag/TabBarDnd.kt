@@ -182,6 +182,15 @@ internal class TabBarDnd(
     val isDragActive: Boolean get() = isTabDragActive || headerDrag?.isDragging == true
 
     /**
+     * Cancels a tab drag and a group drag of ours that run in this strip, as Esc does (back to the order and membership they started
+     * with). A drag the platform runs on its own (after the hand-over) is cancelled with ours. Nothing happens when no drag runs.
+     */
+    fun cancelDrags() {
+        controller.cancel()
+        headerDrag?.cancelDragging()
+    }
+
+    /**
      * The drop units of this split in display order (one per ungrouped tab, one per group instance; a collapsed group is its pill
      * alone), with bounds in tab-bar coordinates, built from [TabBarAdapter.stripUnits] (tab rectangles exclude the pill space
      * reserved in a label, so a pill and its neighbours are separate units with separate edges).

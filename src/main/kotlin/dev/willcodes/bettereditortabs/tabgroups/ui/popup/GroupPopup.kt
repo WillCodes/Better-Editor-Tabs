@@ -18,6 +18,7 @@ import dev.willcodes.bettereditortabs.tabgroups.tabbar.SplitHandle
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.TabBar
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.ViewTarget
 import java.awt.event.KeyEvent
+import java.util.WeakHashMap
 
 /**
  * The group popup: the only place a group is renamed, recoloured, ungrouped or deleted from. Opens next to its header (below it for a strip on top; see
@@ -34,6 +35,18 @@ import java.awt.event.KeyEvent
  * refuses while [GroupPopupContent.childWindowOpen]. A real click outside the popup still closes it: nothing else is changed.
  */
 object GroupPopup {
+    /** Per project, how to close its open group popup without applying anything (at most one is open: it takes the focus). */
+    private val discards = WeakHashMap<Project, () -> Unit>()
+
+    /**
+     * Closes [project]'s group popup, if one is open, without committing: no rule is applied and no empty-group question follows, and
+     * the rule preview ends. For a working context switch, which replaces the group the popup edits; edits of the name and colour were
+     * applied while typing, before the switch.
+     */
+    fun discard(project: Project) {
+        discards.remove(project)?.invoke()
+    }
+
     /** The popup for the group of [header] (a right click on it), next to the header. */
     fun show(project: Project, header: HeaderRef) {
         val popup = create(project, header.split, header.groupId) ?: return
@@ -79,6 +92,7 @@ object GroupPopup {
         var previousRule = group.rule
         var popup: JBPopup? = null
         var committed = false
+        var discard: () -> Unit = {}
         lateinit var content: GroupPopupContent
 
         // The rule is committed exactly once, when the popup closes; the service asks about the matching open tabs
@@ -158,7 +172,7 @@ object GroupPopup {
                 ruleApplied = { previousRule = it },
             ),
         )
-        val created = JBPopupFactory.getInstance()
+        val created: JBPopup = JBPopupFactory.getInstance()
             .createComponentPopupBuilder(content.component, content.nameField)
             .setRequestFocus(true)
             .setFocusable(true)
@@ -171,10 +185,19 @@ object GroupPopup {
             // Escape closes an open drop-down list first, not the popup
             .setKeyEventHandler(BooleanFunction<KeyEvent> { e -> e.id == KeyEvent.KEY_PRESSED && e.keyCode == KeyEvent.VK_ESCAPE && e.modifiersEx == 0 && content.rules.hideOpenList() })
             .addListener(object : JBPopupListener {
-                override fun onClosed(event: LightweightWindowEvent) = commit(true)
+                override fun onClosed(event: LightweightWindowEvent) {
+                    discards.remove(project, discard)
+                    commit(true)
+                }
             })
             .createPopup()
         popup = created
+        discard = {
+            committed = true
+            service.previewRule(groupId, null)
+            created.cancel()
+        }
+        discards[project] = discard
         content.previewNow() // A group that has a rule shows what it matches as soon as Advanced is open
         return created
     }

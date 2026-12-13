@@ -419,6 +419,9 @@ internal class TabBarAdapter(
     /** See [ViewHold.keep]. */
     fun keepInView(target: ViewTarget) = viewHold.keep(target)
 
+    /** See [ViewHold.release]. */
+    fun releaseView() = viewHold.release()
+
     /** See [ViewHold.held]. */
     internal val heldInView: ViewTarget? get() = viewHold.held
 

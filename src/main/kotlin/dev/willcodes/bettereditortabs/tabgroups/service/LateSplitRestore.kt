@@ -12,7 +12,9 @@ import dev.willcodes.bettereditortabs.tabgroups.tabbar.splits.SplitInfo
 
 /**
  * The startup restore for splits that appear after the first restore pass: a detached window that the platform restores after the editor layout
- * has settled (`DockableEditorTabbedContainer.showNotify` opens its files late).
+ * has settled (`DockableEditorTabbedContainer.showNotify` opens its files late). A working context that is loaded has the same late
+ * windows (`DockManagerImpl.readState` shows them, and they open their files in a coroutine), so its restore uses this too, with a
+ * shorter waiting time ([CONTEXT_PENDING_MS]).
  *
  * The stored splits of detached windows that no split claimed in the first pass stay *pending* for [PENDING_MS]. The main area's do
  * not: it is restored as a whole before the first pass, and with "Reopen files on startup" off nothing may survive. While they are
@@ -49,15 +51,15 @@ internal class LateSplitRestore(
 
     /**
      * The first pass ran over [firstPass]; [pending] are the stored splits it left unclaimed (detached windows only). Starts the
-     * waiting time if there are any. The caller captures the saved state afterwards.
+     * waiting time of [waitMs] if there are any. The caller captures the saved state afterwards.
      */
-    fun start(firstPass: List<SplitInfo>, pending: StoredGroups) {
+    fun start(firstPass: List<SplitInfo>, pending: StoredGroups, waitMs: Long = PENDING_MS) {
         firstPassSplits = firstPass.mapTo(HashSet()) { it.handle }
         evaluated.clear()
         if (pending.splits.isNotEmpty()) {
-            deadline = System.currentTimeMillis() + PENDING_MS
+            deadline = System.currentTimeMillis() + waitMs
             expireAlarm.cancelAllRequests()
-            expireAlarm.addRequest({ expire() }, PENDING_MS.toInt())
+            expireAlarm.addRequest({ expire() }, waitMs.toInt())
         }
         saved.setPending(pending)
     }
@@ -161,5 +163,12 @@ internal class LateSplitRestore(
         /** A late split is looked at when nothing changed in the candidates for this long (milliseconds); a var for tests. */
         @JvmField
         var SETTLE_MS = 1_000L
+
+        /**
+         * [PENDING_MS] after a working context was loaded (milliseconds); a var for tests. The project is open and indexed then, so the
+         * detached windows show their files within moments; meanwhile a split the user opens is held back once, for [SETTLE_MS].
+         */
+        @JvmField
+        var CONTEXT_PENDING_MS = 20_000L
     }
 }

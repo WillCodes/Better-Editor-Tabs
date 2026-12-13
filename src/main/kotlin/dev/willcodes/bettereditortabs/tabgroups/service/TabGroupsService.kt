@@ -21,6 +21,7 @@ import dev.willcodes.bettereditortabs.tabgroups.model.groups.GroupsState
 import dev.willcodes.bettereditortabs.tabgroups.model.groups.TabGroup
 import dev.willcodes.bettereditortabs.tabgroups.model.groups.nextColor
 import dev.willcodes.bettereditortabs.tabgroups.model.persist.StoredGroup
+import dev.willcodes.bettereditortabs.tabgroups.model.persist.StoredGroups
 import dev.willcodes.bettereditortabs.tabgroups.model.persist.toStored
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.GroupDecoration
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.HeaderRef
@@ -28,6 +29,7 @@ import dev.willcodes.bettereditortabs.tabgroups.tabbar.SplitHandle
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.StripStyle
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.TabBar
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.TabBarHost
+import dev.willcodes.bettereditortabs.tabgroups.tabbar.splits.ContextEditorFiles
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.splits.SplitIdentity
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.splits.SplitInfo
 import org.jdom.Element
@@ -56,7 +58,8 @@ import java.util.UUID
  *
  * Working contexts (a branch switch saves the current one and loads the branch's; the provider in `context/` only calls the functions
  * here): [saveContext] writes the groups without the stash, [clearContext] removes them silently, [loadContext] restores a context's
- * groups onto its reopened tabs once its editors are back ([ContextSwitch]). The stash is project-wide and never part of a context.
+ * groups onto its reopened tabs once its editors are back ([ContextSwitch]), the groups of detached windows once their tabs arrive
+ * ([LateSplitRestore]). The stash is project-wide and never part of a context.
  *
  * Groups that come back: the stash (snapshots of closed groups, apart from [GroupsState], saved with it and
  * usable before the startup restore) and the records of deleted groups that Reopen Closed Tab brings back live in [GroupComeback]; the
@@ -106,7 +109,7 @@ class TabGroupsService(private val project: Project) : Disposable, TabBarHost, P
     private val groupsRestore: GroupsRestore = GroupsRestore(
         project, state, saved,
         refresh = { split, animate -> refresh(split, animate) }, arrange = { split, animate -> arrange(split, animate) },
-        attach = ::attach, startLate = { first, pending -> lateRestore.start(first, pending) },
+        attach = ::attach, startLate = { first, pending, waitMs -> lateRestore.start(first, pending, waitMs) },
     )
 
     /** Tabs closed or pinned, drags, files moved or deleted. */
@@ -135,13 +138,17 @@ class TabGroupsService(private val project: Project) : Disposable, TabBarHost, P
     /** A working context being switched (see [clearContext]). Internal for tests. */
     internal val contextSwitch: ContextSwitch = ContextSwitch(
         project,
+        interrupt = {
+            tabBar.interruptAll()
+            TabGroupsUi.getInstance(project).closePopups()
+        },
         dropLive = ::dropAllGroups,
         endStartup = {
             saved.markRestored()
             lateRestore.cancel()
         },
-        restore = { groups -> groupsRestore.restoreFrom(groups, SplitIdentity.allSplits(project)) },
-        acknowledge = { tabBar.acknowledgeOpenTabs() },
+        restore = ::restoreContext,
+        openDetached = { SplitIdentity.allSplits(project).filter { it.isDetached }.flatMapTo(HashSet()) { s -> s.files.map { it.url } } },
     )
 
     // ---- queries -----------------------------------------------------------------------------------------------------------
@@ -490,7 +497,33 @@ class TabGroupsService(private val project: Project) : Disposable, TabBarHost, P
      */
     fun loadContext(element: Element) {
         if (!followsContexts) return
-        contextSwitch.load(GroupsPersistence.readContext(element))
+        // The editors are loaded after this (our provider comes first): what they will reopen is known now, and the placeholder tabs
+        // of temporary splits, which the platform saved with them, can still be left out.
+        tabBar.dropPlaceholdersFromContext(element)
+        contextSwitch.load(GroupsPersistence.readContext(element), tabBar.contextFiles(element))
+    }
+
+    /**
+     * The end of a working context switch (see [ContextSwitch]): the tabs open now are the context's, restored ones, so no report of them
+     * reaches the rules; [groups] go onto them as after a restart (null: none). A tab whose file the context does not reopen ([files];
+     * null: unknown) was opened by something else meanwhile (the IDE reopens the files opened during a checkout right after loading the
+     * context): it goes through the linked-file rule and the rules as a file opened normally does, behind the restored tabs.
+     */
+    private fun restoreContext(groups: StoredGroups?, files: ContextEditorFiles?) {
+        // Before the restore: the strips of the new windows exist, the disposed windows' instances are gone, the queued reports are void
+        tabBar.acknowledgeOpenTabs()
+        try {
+            val splits = SplitIdentity.allSplits(project)
+            if (groups != null) groupsRestore.restoreFrom(groups, splits)
+            if (files == null) return
+            for (split in splits) {
+                val opened = split.files.filter { it.url !in files.all }
+                if (opened.isNotEmpty() && split.handle in tabBar.splits()) linked.joinLinkedThenRules(split.handle, opened)
+            }
+        }
+        finally {
+            tabBar.acknowledgeOpenTabs()
+        }
     }
 
     /** Every group goes at once, without questions; the strips that are still there show no group, and no placeholder is left. */
@@ -546,12 +579,16 @@ class TabGroupsService(private val project: Project) : Disposable, TabBarHost, P
      * files that are still ungrouped then go through the rules ([AutoGroupRules.applyRules]). While [split]
      * could still be restored from a pending stored split (a late detached window, see [restore]) its files are held back until the
      * restore check has run, so a restored window is not first filled by the linked-file rule. Nothing happens while a working
-     * context is switched: the tabs that open then are the context's (see [ContextSwitch]).
+     * context is switched: the tabs that open then are the context's (see [ContextSwitch]); neither for the tabs of its detached windows
+     * that arrive after it ([ContextSwitch.lateTabs]).
      */
     override fun tabsOpened(split: SplitHandle, files: List<VirtualFile>) {
         if (contextSwitch.isActive) return // tabs of a working context being restored
-        if (!lateRestore.tabsOpened(split, files)) linked.joinLinkedThenRules(split, files)
+        val opened = contextSwitch.lateTabs(isDetached(split), files)
+        if (!lateRestore.tabsOpened(split, opened) && opened.isNotEmpty()) linked.joinLinkedThenRules(split, opened)
     }
+
+    private fun isDetached(split: SplitHandle): Boolean = SplitIdentity.allSplits(project).any { it.handle == split && it.isDetached }
 
     /** A preview tab became a normal tab: the linked-file rule and then the rules look at it, as for a file opened normally. */
     override fun tabMadePermanent(split: SplitHandle, file: VirtualFile) {

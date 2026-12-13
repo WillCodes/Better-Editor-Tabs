@@ -113,6 +113,11 @@ internal class ViewHold(
     /** The strip is going away. */
     fun dispose() = end("disposed")
 
+    /** Lets go of what is held (the strip's groups are being replaced); the scroll position stays where it is. */
+    fun release() {
+        if (hold != null) end("released")
+    }
+
     /**
      * Called by the layout hook after every platform layout pass, once the labels are where they are drawn (pill space reserved, side
      * strip rows opened). [relayout] lays the strip out again the same way: the platform's `doLayout` and what the hook does to the

@@ -26,6 +26,8 @@ import dev.willcodes.bettereditortabs.BetterEditorTabsBundle
  *   default) does not filter; see [TemporarySplits].
  * - Persisted layout: `EditorsSplitters.writeExternal` writes every tab, but the file cannot be found at the next start (its URL is a
  *   `mock://` one), so it is not reopened ([TemporarySplits.closeAll] closes the placeholders before the project's layout is saved).
+ *   A working context gets the same layout (a save must change nothing, so the placeholder is written); [ContextEditors.dropPlaceholders]
+ *   takes it out of a context before the platform loads it, which would log an error for a file it cannot find.
  *
  * Both history interfaces are implemented with their methods spelled out: they are Kotlin interfaces with default methods, and a class
  * that left one to the interface would depend on how the platform compiled it.
@@ -54,3 +56,6 @@ internal class PlaceholderFile(
 
 /** True if [file] is the placeholder of a temporary split: never a tab of the user's. */
 internal fun isPlaceholder(file: VirtualFile?): Boolean = file is PlaceholderFile
+
+/** The URL every placeholder has (the same name, `mock://`), as the platform writes it into a saved editor layout. */
+internal val placeholderUrl: String by lazy { PlaceholderFile().url }

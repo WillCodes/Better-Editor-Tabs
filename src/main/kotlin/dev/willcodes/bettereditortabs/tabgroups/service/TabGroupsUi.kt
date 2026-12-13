@@ -72,6 +72,12 @@ interface TabGroupsUi {
      */
     fun warnTemporarySplitClosed(moved: List<String>, deleted: List<String>) {}
 
+    /**
+     * The groups are about to be replaced (a working context is switched): an open group popup closes without applying what it would
+     * apply on closing (its rule, the empty-group question), and a pending or shown hover list goes. The default does nothing.
+     */
+    fun closePopups() {}
+
     /** The context menu of the free part of [split]'s tab strip (*New Group*), at [point] in [component]. */
     fun showStripMenu(split: dev.willcodes.bettereditortabs.tabgroups.tabbar.SplitHandle, component: javax.swing.JComponent, point: java.awt.Point) {}
 
