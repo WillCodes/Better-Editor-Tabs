@@ -16,6 +16,8 @@ import dev.willcodes.bettereditortabs.tabgroups.model.persist.StoredRule
 import dev.willcodes.bettereditortabs.tabgroups.model.persist.StoredSplit
 import dev.willcodes.bettereditortabs.tabgroups.model.persist.StoredStash
 import dev.willcodes.bettereditortabs.tabgroups.model.persist.toStored
+import dev.willcodes.bettereditortabs.tabgroups.model.strip.SortedOrder
+import dev.willcodes.bettereditortabs.tabgroups.model.strip.StripItem
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.SplitHandle
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.splits.SplitInfo
 import org.jdom.Element
@@ -118,6 +120,20 @@ class SplitBean {
     /** The manual order of a split the plugin sorts alphabetically, as VFS URLs; empty otherwise. */
     @XCollection(propertyElementName = "manualOrder", elementName = "f", valueAttributeName = "url")
     var manualOrder: MutableList<String> = ArrayList()
+
+    /** With [manualOrder], where the pills of empty instances stand in it, in the order they stand; absent in older files. */
+    @XCollection(propertyElementName = "manualPlaces")
+    var manualPlaces: MutableList<PillPlaceBean> = ArrayList()
+}
+
+@Tag("pill")
+class PillPlaceBean {
+    @Attribute
+    var group: String = ""
+
+    /** The number of entries of the split's manual order in front of the pill. */
+    @Attribute
+    var place: Int = 0
 }
 
 @Tag("instance")
@@ -143,6 +159,7 @@ internal object GroupsPersistence {
         splits = bean.splits.map { s ->
             StoredSplit(
                 s.key, s.order.toList(), s.instances.map { StoredInstance(it.group, it.members.toList(), it.collapsed, it.place.takeIf { p -> p >= 0 && it.members.isEmpty() }) }, s.manualOrder.toList(),
+                s.manualPlaces.filter { it.group.isNotEmpty() }.associateTo(LinkedHashMap()) { it.group to it.place.coerceAtLeast(0) },
             )
         },
         stash = bean.stash.map { StoredStash(it.id, it.group, it.name, it.color, it.files.toList(), it.at, ruleOf(it.rule, it.ruleValue, it.ruleOn)) },
@@ -185,6 +202,9 @@ internal object GroupsPersistence {
                 sb.key = s.key
                 sb.order = s.order.toMutableList()
                 sb.manualOrder = s.manualOrder.toMutableList()
+                sb.manualPlaces = s.manualPlaces.mapTo(ArrayList()) { (id, place) ->
+                    PillPlaceBean().also { it.group = id; it.place = place }
+                }
                 sb.instances = s.instances.mapTo(ArrayList()) { i ->
                     InstanceBean().also { it.group = i.groupId; it.collapsed = i.collapsed; it.members = i.members.toMutableList(); it.place = i.place ?: -1 }
                 }
@@ -201,7 +221,8 @@ internal object GroupsPersistence {
 
     /**
      * The stored form of the live [state]: every split in [infos] that has a group instance, with its key, its logical tab order
-     * ([logicalOrder]), its instances and, while the plugin sorts it alphabetically, its manual order ([manualOrder]).
+     * ([logicalOrder]), its instances and, while the plugin sorts it alphabetically, its manual order ([manualOrder]) with the places of
+     * its empty instances' pills in it ([manualPlaces]: the tab of the manual order each stands behind, null for in front of all).
      * Members whose file is no longer valid (deleted) are left out; identities that no stored instance uses are not stored (the
      * stash keeps its own copy of a group's name and colour, [StoredStash]). The result has no stash: [SavedGroups] adds it.
      */
@@ -211,6 +232,7 @@ internal object GroupsPersistence {
         logicalOrder: (SplitHandle) -> List<VirtualFile>,
         manualOrder: (SplitHandle) -> List<VirtualFile>? = { null },
         headerIndex: (SplitHandle, String) -> Int? = { _, _ -> null },
+        manualPlaces: (SplitHandle) -> Map<String, VirtualFile?> = { emptyMap() },
     ): StoredGroups {
         val splits = ArrayList<StoredSplit>()
         val used = HashSet<String>()
@@ -228,8 +250,12 @@ internal object GroupsPersistence {
             }
             if (instances.isEmpty()) continue
             used += instances.map { it.groupId }
-            val manual = manualOrder(info.handle).orEmpty().filter { it.isValid }.map { it.url }
-            splits += StoredSplit(info.key.encode(), order, instances, manual)
+            val manualFiles = manualOrder(info.handle).orEmpty()
+            val manual = manualFiles.filter { it.isValid }.map { it.url }
+            val stored = instances.filter { it.members.isEmpty() }.mapTo(HashSet()) { it.groupId }
+            val pills = if (manual.isEmpty()) emptyMap() else manualPlaces(info.handle).filterKeys { it in stored }
+            val sequence = SortedOrder.manualSequence(manualFiles, pills).filter { it !is StripItem.Tab || it.key.isValid }
+            splits += StoredSplit(info.key.encode(), order, instances, manual, SortedOrder.pillPlaces(sequence))
         }
         val groups = state.groups.filter { it.id in used }.map { StoredGroup(it.id, it.name, it.color.name, it.rule?.toStored()) }
         return StoredGroups(groups, splits)

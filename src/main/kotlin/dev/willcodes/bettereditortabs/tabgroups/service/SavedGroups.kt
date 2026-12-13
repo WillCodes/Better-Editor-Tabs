@@ -102,7 +102,9 @@ internal class SavedGroups(
     /** The live state in stored form, without the stash; null (logged) if it could not be read. */
     private fun live(): StoredGroups? = try {
         val tabBar = project.getService(TabBar::class.java)
-        GroupsPersistence.capture(state, SplitIdentity.allSplits(project), tabBar::logicalOrder, tabBar::manualOrder, tabBar::headerIndex)
+        GroupsPersistence.capture(
+            state, SplitIdentity.allSplits(project), tabBar::logicalOrder, tabBar::manualOrder, tabBar::headerIndex, tabBar::manualPlaces,
+        )
     }
     catch (e: Exception) {
         LOG.warn("Could not capture the tab groups for saving; keeping the last snapshot", e)

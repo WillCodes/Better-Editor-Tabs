@@ -10,6 +10,7 @@ import com.intellij.ui.tabs.TabsListener
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.ViewTarget
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.GroupDecoration
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.StripStyle
+import dev.willcodes.bettereditortabs.tabgroups.model.strip.EmptyPillSpots
 import dev.willcodes.bettereditortabs.tabgroups.model.strip.GroupLines
 import java.awt.Color
 
@@ -135,6 +136,7 @@ internal class TabBarAdapter(
     private val sort: StripSort = StripSort(
         tabs, alive, { applier.groups }, { logicalOrder() }, { applyOrder(it) }, { applier.applyGroups(it, false, null) },
         { dragActive() || drag.isForeignBusy() }, { events?.stripSorted(it) }, { collapse.emptyAnchors() }, { placeEmptyPills(it) },
+        { EmptyPillSpots.derive(collapse.sequence(visibleFiles())) },
     )
 
     /** True while the plugin sorts this strip ("Sort tabs alphabetically" is on and the strip has groups). */
@@ -163,8 +165,11 @@ internal class TabBarAdapter(
     /** The manual order while the plugin sorts this strip, else null (see [StripSort.manualOrder]). */
     fun manualOrder(): List<VirtualFile>? = sort.manualOrder()
 
-    /** The manual order stored before a restart (see [StripSort.seedManual]). */
-    fun seedManualOrder(order: List<VirtualFile>) = sort.seedManual(order)
+    /** The empty groups' places in the manual order while the plugin sorts this strip (see [StripSort.manualPlaces]). */
+    fun manualPlaces(): Map<String, VirtualFile?> = sort.manualPlaces()
+
+    /** The manual order stored before a restart, with the empty groups' places in it (see [StripSort.seedManual]). */
+    fun seedManualOrder(order: List<VirtualFile>, pills: Map<String, VirtualFile?>) = sort.seedManual(order, pills)
 
     /** Sorts now if the plugin sorts this strip and it is out of order (a new tab was placed: the sort replaces the manual placement). */
     fun sortNow() = sort.sync()

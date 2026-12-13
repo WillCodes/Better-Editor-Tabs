@@ -78,7 +78,9 @@ internal class GroupsRestore(
             val byUrl = info.files.associateBy { it.url }
             tabBar.reorder(split, planned.order.mapNotNull { byUrl[it] })
             // Before the groups arrive, so a split the plugin sorts starts from the manual order it had, not the sorted one
-            if (planned.manualOrder.isNotEmpty()) tabBar.setManualOrder(split, planned.manualOrder.mapNotNull { byUrl[it] })
+            if (planned.manualOrder.isNotEmpty()) {
+                tabBar.setManualOrder(split, planned.manualOrder.mapNotNull { byUrl[it] }, planned.manualPlaces)
+            }
             val empties = ArrayList<StoredInstance>()
             for (inst in planned.instances) {
                 val group = groups[inst.groupId] ?: continue
@@ -90,7 +92,12 @@ internal class GroupsRestore(
                 for (file in members) if (tabBar.isPreview(split, file)) tabBar.makePermanent(split, file)
             }
             refresh(split, false)
-            for (inst in empties) tabBar.placeEmptyGroup(split, inst.groupId, inst.place ?: Int.MAX_VALUE)
+            // Sorting off by now: the tabs went back to the manual order with the refresh, and so do the pills that have a place in it
+            val manualPlaces = if (tabBar.sortsAlphabetically(split)) emptyMap() else planned.manualPlaces
+            val rank = manualPlaces.keys.withIndex().associate { (i, id) -> id to i } // pills at one place keep their manual order
+            for (inst in empties.sortedBy { rank[it.groupId] ?: Int.MAX_VALUE }) {
+                tabBar.placeEmptyGroup(split, inst.groupId, manualPlaces[inst.groupId] ?: inst.place ?: Int.MAX_VALUE)
+            }
             arrange(split, false)
         }
     }
