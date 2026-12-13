@@ -73,12 +73,20 @@ internal class TabDropPlanner(private val dnd: TabBarDnd, private val hold: Drag
         // hold-to-join only starts with the pointer near the group's last tab (Chrome: the tab has to be on the group's edge); a member
         // at its own group's end is held out only beyond that zone ([OwnGroupStay.holdGroup])
         val trailing = first.trailingGroup
-        val last = if (trailing != null) cells.getOrNull(first.slot - 1)?.rect else null
+        val lastCell = if (trailing != null) cells.getOrNull(first.slot - 1) else null
+        val last = lastCell?.rect
         fun near(joined: Boolean) = trailing != null && last != null && DropSlots.nearLastTab(
             last, p, dnd.horizontal, JBUI.scale(DropSlots.HOLD_ZONE_PX), JBUI.scale(DropSlots.HOLD_RELEASE_SLACK_PX),
             joined = joined, multiRow = DropSlots.isMultiRow(cells, gap, dnd.horizontal),
         )
-        hold.update(stay.holdGroup(trailing, nearEnd = near(hold.joiningGroup == trailing), beyondEnd = !near(joined = true)), screen)
+        // Behind a pill (an empty or collapsed group's unit) the whole placeholder is the group's edge: a pill is crossed as soon as the
+        // pointer enters it, so coming from the front the placeholder lands behind it with the pointer up to a tab's length past its end,
+        // beyond the zone a last tab has. Only for joining: holding a member out of its own group still needs the pointer past the zone.
+        fun joinZone(joined: Boolean) = near(joined) || (lastCell is PillCell && last != null && DropSlots.inPlaceholderBehind(
+            last, gap, p, dnd.horizontal, if (joined) JBUI.scale(DropSlots.HOLD_RELEASE_SLACK_PX) else 0,
+            multiRow = DropSlots.isMultiRow(cells, gap, dnd.horizontal),
+        ))
+        hold.update(stay.holdGroup(trailing, nearEnd = joinZone(hold.joiningGroup == trailing), beyondEnd = !near(joined = true)), screen)
         return landing(hold.joiningGroup).also { stay.update(it) }
     }
 
