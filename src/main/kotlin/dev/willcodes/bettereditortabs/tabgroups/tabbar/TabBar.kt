@@ -475,12 +475,14 @@ class TabBar(private val project: Project) : Disposable {
      * collapsed groups are not part of the order: they keep their places (behind the visible tabs, each collapsed group keeping its
      * header position), so pass only what [visibleFiles] returns. Files of [visibleOrder] that are not visible are ignored; visible
      * tabs it omits follow the listed ones in their current order. The platform may still put pinned tabs first (see
-     * [TabBarHost.tabPinned]). Needs the split's adapter, i.e. an attached [host]; without one it is a no-op, so that an inert plugin
-     * never touches the tab order. Call [refresh] afterwards if the groups' member order changed.
+     * [TabBarHost.tabPinned]). Needs an attached [host]; without one it is a no-op, so that an inert plugin never touches the tab
+     * order. A split the bar has not met yet gets its bar here, like in [refresh]: windows the platform rebuilds from a saved layout
+     * (`EditorsSplitters.restoreEditors`) send no `fileOpened`, only a `selectionChanged` published later from a coroutine, so they
+     * may still be unknown when their groups are restored. Call [refresh] afterwards if the groups' member order changed.
      */
     fun reorder(split: SplitHandle, visibleOrder: List<VirtualFile>) {
         if (host == null) return
-        registry[split.window]?.adapter?.reorderVisible(visibleOrder)
+        registry.barFor(split)?.adapter?.reorderVisible(visibleOrder)
     }
 
     /**

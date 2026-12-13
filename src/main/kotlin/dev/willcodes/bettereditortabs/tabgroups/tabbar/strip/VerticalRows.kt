@@ -66,12 +66,19 @@ internal class VerticalRows(
         if (pass === lastPass) return false
         lastPass = pass
         val labels = tabs.getVisibleInfos().mapNotNull { tabs.getTabLabel(it) }
+        // The platform's rows overlap by the line two neighbouring tabs share (a label starts on the last pixel row of the one above).
+        // Rows opened between two tabs take the space between them, so a block also makes room for that line: its first row starts
+        // below the tab above and the tab behind it starts below its last row. A pill fills its slot with the strip's background and is
+        // above the labels: on the shared line it would cut a piece out of the tab's tinted, hovered or selected background.
+        val shared = sharedLine(labels)
         val lead = ArrayList<Int>()
         val trail = ArrayList<Int>()
         for (label in labels) {
             val (l, t) = layout.itemsOf(label)
-            lead += l.sumOf { if (it.header != null || it.count != null) label.height else it.length }
-            trail += t.sumOf { if (it.header != null || it.count != null) label.height else it.length }
+            val l0 = l.sumOf { if (it.header != null || it.count != null) label.height else it.length }
+            val t0 = t.sumOf { if (it.header != null || it.count != null) label.height else it.length }
+            lead += if (l0 > 0) l0 + shared else 0
+            trail += if (t0 > 0) t0 + shared else 0
         }
         // A label of a group that collapses / expands is drawn at its animated height; the labels behind it move up by the rest.
         val drawn = IntArray(labels.size) { i ->
@@ -151,6 +158,16 @@ internal class VerticalRows(
         (pass as? SingleRowPassInfo)?.toDrop?.let { dropped -> for (info in pushedOut) if (info !in dropped) dropped += info }
         scrolledBack = back
         return true
+    }
+
+    /**
+     * How far the platform's neighbouring rows overlap in this pass (the end of a label below the start of the next one), measured from
+     * the first two laid-out neighbours before anything is moved; 0 if there are none.
+     */
+    private fun sharedLine(labels: List<TabLabel>): Int {
+        val laid = labels.map { it.bounds }.filter { !it.isEmpty }
+        for ((a, b) in laid.zipWithNext()) if (b.y > a.y) return maxOf(0, a.y + a.height - b.y)
+        return 0
     }
 
     /** How far the last pass moved everything back up ([PillRows.extraScroll]); pills and spacers are placed from the labels, so they follow. */
