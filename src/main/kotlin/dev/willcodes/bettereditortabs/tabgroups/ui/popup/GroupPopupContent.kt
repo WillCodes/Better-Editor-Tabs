@@ -13,8 +13,10 @@ import dev.willcodes.bettereditortabs.tabgroups.service.TabGroupsService
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Dimension
+import java.awt.FlowLayout
 import java.awt.Graphics
 import javax.swing.BoxLayout
+import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.border.Border
@@ -33,6 +35,11 @@ internal class GroupPopupActions(
     val splitDown: () -> Unit = {},
     /** False for a group without an open tab in this split (a split needs a tab): the split rows are disabled. */
     val canSplit: Boolean = true,
+    /**
+     * *Apply to Open Tabs* set [AutoGroupRule] as the group's rule (and moved its matches): from now on that is the rule the popup
+     * started from, so closing it without further edits does not commit or offer it again as a change.
+     */
+    val ruleApplied: (AutoGroupRule) -> Unit = {},
 )
 
 /**
@@ -40,6 +47,13 @@ internal class GroupPopupActions(
  * Delete Group), the Advanced section; native popup separators between the blocks. Name and colour changes are applied to
  * [service] at once (nothing to commit). The auto-group rule is the exception: it is edited in [rules] and committed
  * by the owner when the popup closes, from [editedRule].
+ *
+ * Under the rule editor, the *Apply to Open Tabs* button ([applyButton]) moves the ungrouped open tabs that the rule as shown matches into the group
+ * at once, without the question the close may ask: the user asked for exactly this. The rule as shown may not be the group's rule yet
+ * (it is committed on close), so the button sets it first, then moves the matches, and tells the owner ([GroupPopupActions.ruleApplied]).
+ * The tabs it moved are grouped now, so the close-time question no longer counts them, and with nothing left it is not asked. The
+ * button is enabled while the rule as shown is ticked and valid and at least one ungrouped open tab matches it; enabled, it has the
+ * default-button look ([PrimaryButton]).
  *
  * Layout: the swatch row defines the width, the field stretches to it (the rule fields too: they have the swatch row's width, not a
  * width of their own). The field, the first swatch and the row texts start at the same x (the selection inset plus the inner inset of
@@ -70,6 +84,9 @@ internal class GroupPopupContent(
 
     /** The rule to commit when the popup closes; see [RuleEditor.edited]. */
     fun editedRule(): AutoGroupRule? = rules.edited()
+
+    /** *Apply to Open Tabs* (see the class comment). */
+    val applyButton: PrimaryButton
 
     private val previewGroupId = group.id
     private val previewService = service
@@ -115,7 +132,10 @@ internal class GroupPopupContent(
         val fieldWidth = swatches.preferredSize.width + 2 * swatchInset - 2 * textInset
         rules = RuleEditor(
             project, group.rule, textInset, fieldWidth, actions.repack, actions.close, resolveDirectory,
-            onRuleChanged = { previewNow() },
+            onRuleChanged = {
+                previewNow()
+                updateApplyButton()
+            },
             matchingTabs = { rule ->
                 service.previewMatches(rule).values.flatten().distinct().map { file ->
                     MatchHint.Entry(file.name, RuleFiles.of(project, file).let { it.projectRelativePath ?: it.absolutePath })
@@ -123,10 +143,19 @@ internal class GroupPopupContent(
             },
         )
         advanced.body.add(rules.component)
+        applyButton = PrimaryButton(BetterEditorTabsBundle.message("popup.rule.applyNow"))
+        applyButton.toolTipText = BetterEditorTabsBundle.message("popup.rule.applyNow.tooltip")
+        applyButton.getAccessibleContext().accessibleName = BetterEditorTabsBundle.message("popup.rule.applyNow")
+        applyButton.isOpaque = false
+        applyButton.addActionListener { applyToOpenTabs(service, groupId, actions.ruleApplied) }
+        // Space presses a Swing button; Enter only presses a dialog's default button, and the popup has none
+        applyButton.bindKey("ENTER") { if (applyButton.isEnabled) applyButton.doClick() }
+        advanced.body.add(buttonRow(applyButton, textInset))
+        updateApplyButton()
         advanced.prepareLayout()
 
         val ring = PopupFocusRing()
-        listOf(nameField, swatches, splitRight, splitDown, ungroup, stashGroup, delete, advanced.focusTarget, rules.autoGroupBox, rules.directoryField.textField, rules.regexField)
+        listOf(nameField, swatches, splitRight, splitDown, ungroup, stashGroup, delete, advanced.focusTarget, rules.autoGroupBox, rules.directoryField.textField, rules.regexField, applyButton)
             .forEach(ring::register)
         ring.registerCombo(rules.kindCombo)
         ring.registerCombo(rules.moduleCombo)
@@ -150,6 +179,41 @@ internal class GroupPopupContent(
         component = root
     }
 
+    /** Enables [applyButton] while the rule as shown is ticked, valid and matches at least one ungrouped open tab. */
+    private fun updateApplyButton() {
+        val rule = rules.previewRule()
+        applyButton.isEnabled = rule != null && previewService.previewMatches(rule).isNotEmpty()
+    }
+
+    /**
+     * Sets the rule as shown and moves its matches into the group (see the class comment). Afterwards nothing matches any more, so the
+     * button disables itself; the keyboard focus it had goes to the field of the rule, so Up / Down keep working.
+     */
+    private fun applyToOpenTabs(service: TabGroupsService, groupId: String, ruleApplied: (AutoGroupRule) -> Unit) {
+        val rule = rules.previewRule() ?: return
+        val hadFocus = applyButton.isFocusOwner
+        service.applyRule(groupId, rule, false)
+        service.moveRuleMatches(groupId)
+        ruleApplied(rule)
+        rules.matchesChanged()
+        previewNow()
+        updateApplyButton()
+        if (hadFocus && !applyButton.isEnabled) rules.shownField.requestFocusInWindow()
+    }
+
+    /**
+     * The row of [button]: at its preferred size (it never widens the popup), its right edge in line with the right edge of the rule's
+     * fields (the same inset), followed by the gap the rule editor leaves under each of its rows.
+     */
+    private fun buttonRow(button: JButton, textInset: Int): JComponent =
+        JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
+            isOpaque = false
+            background = JBUI.CurrentTheme.Popup.BACKGROUND // Islands: the rounded button fills its corners with this
+            alignmentX = Component.LEFT_ALIGNMENT
+            border = EmptyBorder(0, textInset, JBUI.scale(BUTTON_GAP), textInset)
+            add(button)
+        }
+
     private fun wrap(child: JComponent, border: Border): JComponent =
         JPanel(BorderLayout()).apply {
             isOpaque = false
@@ -167,6 +231,9 @@ internal class GroupPopupContent(
 
     private companion object {
         const val FIELD_GAP = 8
+
+        /** Under the button: the rule editor's gap under its rows. */
+        const val BUTTON_GAP = 6
 
         /** Left edge of field, first swatch and row texts: the selection inset plus the inner inset of a list popup (scaled). */
         fun textInset(): Int =

@@ -7,6 +7,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.tabs.TabInfo
 import com.intellij.ui.tabs.TabsListener
+import dev.willcodes.bettereditortabs.tabgroups.tabbar.ViewTarget
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.GroupDecoration
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.StripStyle
 import dev.willcodes.bettereditortabs.tabgroups.model.strip.GroupLines
@@ -22,6 +23,7 @@ import java.awt.Color
  *   the platform lays the strip out (`TabLabel.preferredSize`). The tabs are hidden when it ends;
  * - [GroupsApplier]: which groups the strip has and shows ([GroupsApplier.shown]), applying new groups (headers, hidden tabs, tint, the
  *   animations' start) and the own-change counter that tells the strip's own changes from the user's navigation;
+ * - [ViewHold]: keeps what the user is looking at in view after a group command (the platform would scroll back to the selected tab);
  * - [EmptyPills]: the bookkeeping of empty-group pills (where they stand, seating a first member, placing them);
  * - [StripOrder]: re-ordering around collapsed groups, re-pinning hidden tabs, the pin-change order fix;
  * - [StripLayoutHook]: the post-layout pass (pill space, header placement, backdrop, empty state, outline);
@@ -116,9 +118,15 @@ internal class TabBarAdapter(
     private val order: StripOrder = StripOrder(
         tabs, alive, collapse, tint, applier, { drag }, { dragActive() }, { sort.isOwning }, { visibleFiles() }, { updateReservations() },
     )
+    /** Keeps what the user is looking at in view after a group command (see [ViewHold]). */
+    private val viewHold: ViewHold = ViewHold(
+        tabs, alive, layout, { id -> geometry.pillAreas().entries.firstOrNull { it.key.groupId == id }?.value?.full },
+    ) { dragActive() || drag.isForeignBusy() || drag.isPlatformTabDragActive() }
+
     private val hook: StripLayoutHook = StripLayoutHook(
         tabs, alive, layout, collapse, transit, preview, { drag }, headers, counts, geometry, verticalRows, spareRow, backdrop, emptyOverlay,
         outline, groupLine, { lineGroups() }, { logicalOrder() }, { order.lastLaidOutOrder = it }, { emptyPills.captureSpots() },
+        { relayout -> viewHold.afterLayout(relayout) },
     )
 
     /** A drag of ours is running here (tab or group, set by the drag layer); the sort never re-orders then. */
@@ -331,7 +339,14 @@ internal class TabBarAdapter(
      * platform's drag-out) instead of going empty. Off when the drag ends.
      */
     fun keepEditorDuringDrag(on: Boolean) {
+        if (collapse.keepEditor == on) return
         collapse.keepEditor = on
+        // The strip's area beside the kept editor was drawn by the pills-only backdrop during the drag; when it ends the strip is
+        // laid out and painted whole again, so nothing of the drag's picture of it is left there.
+        if (!on && alive()) {
+            tabs.revalidate()
+            tabs.repaint()
+        }
     }
 
     /**
@@ -401,6 +416,12 @@ internal class TabBarAdapter(
     /** See [EmptyPills.headerIndex]. */
     fun headerIndex(groupId: String): Int? = emptyPills.headerIndex(groupId)
 
+    /** See [ViewHold.keep]. */
+    fun keepInView(target: ViewTarget) = viewHold.keep(target)
+
+    /** See [ViewHold.held]. */
+    internal val heldInView: ViewTarget? get() = viewHold.held
+
     // ---- strip geometry for the drag layer ---------------------------------------------------------------------------------
 
     /**
@@ -450,6 +471,9 @@ internal class TabBarAdapter(
     /** The slots cut out of the strip's border and their bands, as [PillAwareTabsBorder] gets them (tests only). */
     internal fun pillCuts(): List<PillCut> = geometry.pillCuts()
 
+    /** The strip's area as its backdrop and empty state get it (tests only). */
+    internal fun stripArea(): java.awt.Rectangle = geometry.emptyStrip(tabs.tabsPosition)
+
     /** The space reserved in the label of [file] for pills (leading, trailing); also read by the drag's opening slot (`TabDragSession`). */
     internal fun reservedSpace(file: VirtualFile): Pair<Int, Int>? =
         StripReader.infoOf(tabs, file)?.let { tabs.getTabLabel(it) }?.let { layout.space.reserved(it) }
@@ -490,6 +514,7 @@ internal class TabBarAdapter(
     override fun dispose() {
         sort.release(windowAlive = !window.isDisposed)
         disposed = true
+        viewHold.dispose()
         animator.dispose()
         transit.end(show = !window.isDisposed, reselect = false)
         collapse.releaseAll(showTabs = !window.isDisposed)

@@ -146,6 +146,8 @@
                 class="dev.willcodes.bettereditortabs.tabgroups.actions.StashCurrentGroupAction"/>
         <action id="BetterEditorTabs.DeleteCurrentGroup"
                 class="dev.willcodes.bettereditortabs.tabgroups.actions.DeleteCurrentGroupAction"/>
+        <action id="BetterEditorTabs.ApplyAutoGroupRules"
+                class="dev.willcodes.bettereditortabs.tabgroups.actions.ApplyAutoGroupRulesAction"/>
 
         <!-- Window > Editor Tabs > Tab Groups. "EditorTabsGroup" is the Editor Tabs submenu of the Window menu (PlatformActions.xml:
              WindowMenu > EditorTabsGroup); the block goes last, after a separator of its own. The submenu itself is not searchable in
@@ -157,6 +159,7 @@
                 <reference ref="BetterEditorTabs.AddTabToNewGroup"/>
                 <reference ref="BetterEditorTabs.AddTabToGroup"/>
                 <reference ref="BetterEditorTabs.RemoveTabFromGroup"/>
+                <reference ref="BetterEditorTabs.ApplyAutoGroupRules"/>
                 <separator/>
                 <reference ref="BetterEditorTabs.RenameCurrentGroup"/>
                 <reference ref="BetterEditorTabs.ToggleCollapseCurrentGroup"/>

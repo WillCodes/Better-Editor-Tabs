@@ -206,16 +206,23 @@ internal class TabDragController(private val dnd: TabBarDnd) {
 
     private fun finishHandOver(e: MouseEvent) {
         val h = handOff
+        val f = file
         finish()
         try {
-            if (dropsOnItsOwnEmptySplit()) {
-                // the split's only tab released on its own editor: the platform would close the tab first, which closes the split, and
-                // then open the file in the split that is current by then, another one; the tab
-                // stays where it is instead, as if it had not moved
-                LOG.info("tab drag: the only tab of its split dropped on its own editor: nothing moves")
+            if (staysOnItsOwnEditor()) {
+                // Released on its own editor: the platform would close the tab and open it again (the split's only tab: the close
+                // closes the split first and the file opens in another one). Reopened, it is no member of its group any more and the
+                // split sees a newly opened file there, which the linked-file and auto-group rules then put into a group. The tab
+                // stays where it is instead, as if it had not moved, selected and focused as the platform's drop would leave it.
+                LOG.info("tab drag: ${f?.name} dropped on its own split's editor: nothing moves")
                 h?.cancel()
+                if (f != null && dnd.adapter.window.getComposite(f) != null) dnd.adapter.window.setSelectedComposite(f, true)
             }
-            else h?.finish(e)
+            else {
+                // the platform opens the file again where it lands: that tab is this one arriving, not a file opened there
+                if (h != null && f != null) DragHandOff.markDropped(f)
+                h?.finish(e)
+            }
         }
         finally {
             DragHandOff.resetPlatformHelper(tabs, e)
@@ -224,13 +231,13 @@ internal class TabDragController(private val dnd: TabBarDnd) {
 
     /**
      * The release is over this strip's own editor area (the platform's drop target is this tab bar: `JBTabsEx.dropSide` is set while
-     * `DockableEditorTabbedContainer` is over it, -1 otherwise, `JBTabsImpl.resetDropOver`) and the split has no tab but the dragged one
-     * (`EditorWindow.tabCount` counts hidden tabs: a collapsed group's or a temporary split's placeholder keep the split alive, and then the
-     * platform's own drop is fine).
+     * `DockableEditorTabbedContainer` is over it, -1 otherwise, `JBTabsImpl.resetDropOver`) where the platform's drop is left out
+     * ([DragHandOff.staysPut]): its middle, or anywhere when the split has no tab but the dragged one (`EditorWindow.tabCount` counts
+     * hidden tabs: a collapsed group's or a temporary split's placeholder keep the split alive, and then an edge makes a split as usual).
      */
-    private fun dropsOnItsOwnEmptySplit(): Boolean {
+    private fun staysOnItsOwnEditor(): Boolean {
         val side = (tabs as? JBTabsEx)?.dropSide ?: return false
-        return side != -1 && dnd.adapter.window.tabCount <= 1
+        return DragHandOff.staysPut(side, dnd.adapter.window.tabCount)
     }
 
     private fun drop(e: MouseEvent) {

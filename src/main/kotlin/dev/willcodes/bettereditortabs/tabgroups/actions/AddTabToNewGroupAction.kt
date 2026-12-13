@@ -6,6 +6,8 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.DumbAware
 import dev.willcodes.bettereditortabs.tabgroups.service.TabGroupsService
+import dev.willcodes.bettereditortabs.tabgroups.tabbar.TabBar
+import dev.willcodes.bettereditortabs.tabgroups.tabbar.ViewTarget
 import dev.willcodes.bettereditortabs.tabgroups.ui.popup.GroupPopup
 
 /**
@@ -29,6 +31,8 @@ open class AddTabToNewGroupAction : AnAction(), DumbAware {
 
     internal fun createAndName(context: TabContext, e: AnActionEvent) {
         val group = context.project.service<TabGroupsService>().createGroup(context.split, context.file) ?: return
+        // The tab may be one the user scrolled to and right-clicked without selecting it: keep it in view, not the selected tab.
+        context.project.service<TabBar>().keepInView(context.split, ViewTarget.Group(group.id, context.file))
         GroupPopup.showForGroup(context.project, context.split, group.id, e.dataContext)
     }
 }

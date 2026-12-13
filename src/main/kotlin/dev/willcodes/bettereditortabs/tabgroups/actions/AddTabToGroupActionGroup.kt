@@ -11,6 +11,8 @@ import com.intellij.util.ui.ColorIcon
 import com.intellij.util.ui.JBUI
 import dev.willcodes.bettereditortabs.BetterEditorTabsBundle
 import dev.willcodes.bettereditortabs.tabgroups.service.TabGroupsService
+import dev.willcodes.bettereditortabs.tabgroups.tabbar.TabBar
+import dev.willcodes.bettereditortabs.tabgroups.tabbar.ViewTarget
 
 /**
  * The Add Tab to Group submenu: every group of the project in creation order (colour swatch and name, "Unnamed group (Blue)" for
@@ -54,7 +56,10 @@ class AddTabToGroupActionGroup : ActionGroup(), DumbAware {
         override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
 
         override fun actionPerformed(e: AnActionEvent) {
-            context.project.service<TabGroupsService>().addToGroup(context.split, context.file, groupId)
+            if (context.project.service<TabGroupsService>().addToGroup(context.split, context.file, groupId)) {
+                // the tab may be one the user scrolled to without selecting it: keep it and its group in view
+                context.project.service<TabBar>().keepInView(context.split, ViewTarget.Group(groupId, context.file))
+            }
         }
     }
 

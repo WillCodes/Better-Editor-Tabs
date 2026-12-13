@@ -9,6 +9,7 @@ import dev.willcodes.bettereditortabs.tabgroups.model.groups.GroupsState
 import dev.willcodes.bettereditortabs.tabgroups.model.groups.PlacedInstance
 import dev.willcodes.bettereditortabs.tabgroups.model.groups.RuleMatching
 import dev.willcodes.bettereditortabs.tabgroups.model.groups.RulePlacement
+import dev.willcodes.bettereditortabs.tabgroups.model.groups.RuleSweep
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.SplitHandle
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.TabBar
 import java.awt.Color
@@ -16,9 +17,9 @@ import java.awt.Color
 /**
  * The auto-group rules for [TabGroupsService], which delegates to it: setting a group's rule ([applyRule]),
  * the "move matching tabs?" offer ([ruleMatches], [moveRuleMatches]) and pulling newly permanent tabs into the group whose rule
- * matches first ([applyRules]). Matching and placement are pure ([RuleMatching], [RulePlacement]); what a rule knows about a file
- * comes from [RuleFiles]. Shares the service's [state]; [refresh] and [arrange] are the service's own, [isHost] tells whether the
- * service is the tab bar's host. EDT only.
+ * matches first ([applyRules]), and the same rules applied to the open tabs on demand ([applyToOpenTabs]). Matching and placement
+ * are pure ([RuleMatching], [RulePlacement], [RuleSweep]); what a rule knows about a file comes from [RuleFiles]. Shares the
+ * service's [state]; [refresh] and [arrange] are the service's own, [isHost] tells whether the service is the tab bar's host. EDT only.
  */
 internal class AutoGroupRules(
     private val project: Project,
@@ -89,6 +90,29 @@ internal class AutoGroupRules(
         }
     }
 
+    /** True if a live group has an active rule: there is something [applyToOpenTabs] could apply. */
+    fun hasActiveRules(): Boolean = state.groups.any { it.rule?.isActive == true }
+
+    /**
+     * See [TabGroupsService.applyRulesToOpenTabs]. Each split's candidates are planned in logical order as if they were opened one by one
+     * ([RuleSweep]) and then moved one group at a time: one re-ordering, refresh and arrangement per split and group. A collapsed
+     * target stays collapsed (its new members are hidden with the rest): unlike a file the user has just opened, these tabs were already
+     * there, and expanding every collapsed group they join would undo the user's collapsing all over the project. The candidates are
+     * ungrouped, so every one of them is a shown tab; the shown-tab check of [applyRules] is not needed. Returns whether anything moved.
+     */
+    fun applyToOpenTabs(): Boolean {
+        if (!isHost() || !hasActiveRules()) return false
+        var moved = false
+        for (split in tabBar.splits()) {
+            val candidates = tabBar.logicalOrder(split).filter { it.isValid && isRuleCandidate(split, it) }
+            if (candidates.isEmpty()) continue
+            val inSplit = stripOrder(split).mapNotNull { state.group(it) }
+            val batches = RuleSweep.plan(inSplit, state.groups.toList(), candidates) { RuleFiles.of(project, it) }
+            for (batch in batches) moved = pullIn(split, batch.group.id, batch.files, expandCollapsed = false) || moved
+        }
+        return moved
+    }
+
     /** True for a tab the rules may move: open, unpinned, not a preview tab and in no group of [split]. */
     private fun isRuleCandidate(split: SplitHandle, file: VirtualFile): Boolean =
         state.groupOf(split, file) == null && tabBar.openTabs(split, listOf(file)).isNotEmpty() &&
@@ -105,11 +129,15 @@ internal class AutoGroupRules(
      * ([RulePlacement]): an existing instance gets them at its end (a collapsed one expands first, so the user sees where the tabs went), a group without one gets
      * a new instance after the split's existing groups. The tabs are moved with [TabBar.openInOrder] (open files only move;
      * it takes the whole logical order). The selected tab stays selected.
+     *
+     * [expandCollapsed] false: a collapsed instance stays collapsed and the files join it hidden. Should the split's selected tab be
+     * one of them, selecting it again below is a navigation to a hidden tab, which the header logic answers as for any navigation
+     * (the tab is shown beside the header, unless that setting is off). Returns whether the files were moved.
      */
-    private fun pullIn(split: SplitHandle, groupId: String, files: List<VirtualFile>) {
-        if (files.isEmpty() || state.group(groupId) == null) return
+    private fun pullIn(split: SplitHandle, groupId: String, files: List<VirtualFile>, expandCollapsed: Boolean = true): Boolean {
+        if (files.isEmpty() || state.group(groupId) == null) return false
         val selected = tabBar.selectedFile(split)
-        if (state.instance(split, groupId)?.collapsed == true) {
+        if (expandCollapsed && state.instance(split, groupId)?.collapsed == true) {
             state.setCollapsed(split, groupId, false)
             refresh(split) // the group's tabs are visible again, so they take part in the order below
         }
@@ -119,11 +147,12 @@ internal class AutoGroupRules(
             PlacedInstance(id, inst.members.toList(), headerIndexOf(split, id, inst.members, order))
         }
         val newOrder = RulePlacement.place(order, instances, groupId, files)
-        if (tabBar.openInOrder(split, emptyList(), newOrder) == null) return
+        if (tabBar.openInOrder(split, emptyList(), newOrder) == null) return false
         for (file in files) state.addToGroup(split, groupId, file)
         refresh(split)
         arrange(split)
         if (selected != null && tabBar.selectedFile(split) != selected) tabBar.selectTab(split, selected, false)
+        return true
     }
 
     /** [TabBar.headerIndex]; if the tab bar shows no header (yet): the index of the first member, the end of the order for an empty instance. */

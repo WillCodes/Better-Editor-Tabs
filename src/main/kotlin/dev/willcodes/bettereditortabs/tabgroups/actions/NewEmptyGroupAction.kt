@@ -10,6 +10,7 @@ import com.intellij.openapi.project.Project
 import dev.willcodes.bettereditortabs.tabgroups.service.TabGroupsService
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.SplitHandle
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.TabBar
+import dev.willcodes.bettereditortabs.tabgroups.tabbar.ViewTarget
 import dev.willcodes.bettereditortabs.tabgroups.ui.popup.GroupPopup
 
 /**
@@ -35,6 +36,8 @@ class NewEmptyGroupAction : AnAction(), DumbAware {
         /** Creates the empty group in [split] and opens its popup; returns the group's id, null if the split is gone. */
         fun createAndName(project: Project, split: SplitHandle, dataContext: DataContext?): String? {
             val group = project.service<TabGroupsService>().createEmptyGroup(split) ?: return null
+            // the pill stands at the end of the strip, which may be scrolled to elsewhere
+            project.service<TabBar>().keepInView(split, ViewTarget.Group(group.id))
             GroupPopup.showForGroup(project, split, group.id, dataContext)
             return group.id
         }
