@@ -18,7 +18,11 @@ import dev.willcodes.bettereditortabs.tabgroups.tabbar.drag.TabBarDnd
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.ide.GroupReopen
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.ide.TabClose
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.platform.PlatformInternals
+import dev.willcodes.bettereditortabs.tabgroups.tabbar.splits.ContextEditorFiles
+import dev.willcodes.bettereditortabs.tabgroups.tabbar.splits.ContextEditors
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.splits.TemporarySplits
+import dev.willcodes.bettereditortabs.tabgroups.tabbar.splits.placeholderUrl
+import org.jdom.Element
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.strip.StripReader
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.strip.StripUnit
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.strip.TabBarAdapter
@@ -542,6 +546,33 @@ class TabBar(private val project: Project) : Disposable {
         if (host == null) return
         sync() // a split that has no bar yet gets one, and its first files are acknowledged with the others
         for (bar in registry.bars()) bar.acknowledgeOpened()
+    }
+
+    /**
+     * The groups of every strip are about to be replaced (a working context is switched): whatever the user is doing in a strip stops
+     * at once, as if Esc was pressed. Tab and group drags are cancelled (back to where they started), collapse and expand animations
+     * jump to their end, and held views are let go. Works with or without a host. EDT.
+     */
+    fun interruptAll() {
+        for (bar in registry.bars()) {
+            bar.dnd.cancelDrags()
+            bar.adapter.finishCollapseAnimations()
+            bar.adapter.releaseView()
+        }
+    }
+
+    /**
+     * The files the working context that [ownElement] (our context provider's element) belongs to reopens, read from the platform's
+     * editors data next to it; null if the context has none. See [ContextEditors].
+     */
+    fun contextFiles(ownElement: Element): ContextEditorFiles? = ContextEditors.filesOf(ownElement)
+
+    /**
+     * Takes the placeholder tabs of temporary splits out of the working context that [ownElement] belongs to, before the platform loads
+     * its editors (see [ContextEditors.dropPlaceholders]). Changes only that context element.
+     */
+    fun dropPlaceholdersFromContext(ownElement: Element) {
+        ContextEditors.dropPlaceholders(ownElement, placeholderUrl)
     }
 
     /** The subset of [files] that is open in [split] (tabs hidden by collapsed groups included), in the given order. */

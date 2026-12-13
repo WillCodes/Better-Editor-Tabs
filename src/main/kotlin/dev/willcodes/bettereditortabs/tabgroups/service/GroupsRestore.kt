@@ -19,7 +19,7 @@ import dev.willcodes.bettereditortabs.tabgroups.tabbar.splits.SplitInfo
  * to the live ones once, and [applyPlan] puts a plan's order and instances into the state (also used by [LateSplitRestore] for detached
  * windows that appear later, and by [restoreFrom] for the groups of a working context). Shares the service's [state]; [refresh] and
  * [arrange] are the service's own (the Boolean is `animate`), [attach] attaches the host, [startLate] hands the stored splits nobody
- * claimed to [LateSplitRestore.start]. EDT only.
+ * claimed to [LateSplitRestore.start], with how long they wait. EDT only.
  */
 internal class GroupsRestore(
     private val project: Project,
@@ -28,7 +28,7 @@ internal class GroupsRestore(
     private val refresh: (SplitHandle, Boolean) -> Unit,
     private val arrange: (SplitHandle, Boolean) -> Unit,
     private val attach: () -> Unit,
-    private val startLate: (List<SplitInfo>, StoredGroups) -> Unit,
+    private val startLate: (List<SplitInfo>, StoredGroups, Long) -> Unit,
 ) {
     private val tabBar get() = project.service<TabBar>()
 
@@ -41,7 +41,7 @@ internal class GroupsRestore(
         val plan = RestorePlanner.plan(stored, current) // the stash is not part of it: it survives a restart whatever reopened
         val pending = RestorePlanner.pending(stored, current, detachedOnly = true)
         if (plan.splits.isNotEmpty() || pending.splits.isNotEmpty()) attach()
-        startLate(splits, pending)
+        startLate(splits, pending, LateSplitRestore.PENDING_MS)
         applyPlan(plan, splits)
         saved.capture()
     }
@@ -50,11 +50,19 @@ internal class GroupsRestore(
      * Restores [stored] (the groups of a working context that was just loaded) onto [splits] by the rules of the startup restore,
      * whether or not that has run: matched by reopened files, only the tabs that reopened, empty kept instances at their places, not
      * animated. Splits that already have instances are left alone. The stash is not touched.
+     *
+     * Detached windows open their files after the context's load is over, so the stored splits of detached windows that no split claims
+     * now wait for them ([LateSplitRestore], [LateSplitRestore.CONTEXT_PENDING_MS]). A detached split without tabs yet is not part of this
+     * pass: its tabs are still coming, and it is matched once they are there.
      */
     fun restoreFrom(stored: StoredGroups, splits: List<SplitInfo>) {
-        val plan = RestorePlanner.plan(stored, currentOf(splits))
-        if (plan.splits.isNotEmpty()) attach()
-        applyPlan(plan, splits)
+        val ready = splits.filter { !it.isDetached || it.files.isNotEmpty() }
+        val current = currentOf(ready)
+        val plan = RestorePlanner.plan(stored, current)
+        val pending = RestorePlanner.pending(stored, current, detachedOnly = true)
+        if (plan.splits.isNotEmpty() || pending.splits.isNotEmpty()) attach()
+        startLate(ready, pending, LateSplitRestore.CONTEXT_PENDING_MS)
+        applyPlan(plan, ready)
         saved.capture()
     }
 
