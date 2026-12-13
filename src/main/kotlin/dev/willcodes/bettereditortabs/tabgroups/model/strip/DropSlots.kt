@@ -86,9 +86,24 @@ object DropSlots {
         // A pill (a group's header: empty, collapsed or expanded) is crossed like a tab is felt to be crossed:
         // as soon as the pointer enters it, or, for a pill wider than the placeholder, as soon as the pointer would land inside the
         // placeholder after the swap. The general rules below cross a cell once the pointer is within the placeholder's length of it,
-        // which passes a narrow pill long before the pointer reaches it. One pill per step: the cells behind it are judged again in the
-        // layout that follows, where the pointer is inside the placeholder (so nothing flips back). Single line only.
-        fun pillAt(i: Int): Rectangle? = (cells[i] as? PillCell)?.takeIf { !rows && !it.rect.isEmpty }?.rect
+        // which passes a narrow pill long before the pointer reaches it (a run of adjacent pills would be crossed as one block). One pill
+        // per step: the cells behind it are judged again in the layout that follows, where the pointer is inside the placeholder (so
+        // nothing flips back). In a strip of several rows (a wrapped strip, or pinned tabs in a row of their own) this holds for the pills
+        // in the pointer's row. While the placeholder is in another row nothing in the pointer's row is shifted by it: going forward, a pill
+        // there is crossed where going back would not cross it again once the placeholder is behind it (the pill stays where it is, as the
+        // first pill of a row does when the placeholder leaves the end of the row above), else the two slots would take turns. Going back,
+        // a pill is crossed where the pointer enters it (the placeholder then stands under the pointer).
+        fun pillAt(i: Int): Rectangle? = (cells[i] as? PillCell)?.rect?.takeIf { !it.isEmpty && (!rows || lineOf(it) == pLine) }
+        val gapInRow = liveGap != null && (!rows || gapLine == pLine)
+        fun crossesForward(pill: Rectangle): Boolean = when {
+            !rows -> at >= maxOf(start(pill), end(pill) - (if (liveGap != null) room else 0))
+            gapInRow -> at >= maxOf(start(pill), end(pill) - room)
+            else -> at >= minOf(end(pill), start(pill) + probe)
+        }
+        fun crossesBackward(pill: Rectangle): Boolean = when {
+            !rows || gapInRow -> at < minOf(end(pill), start(pill) + probe)
+            else -> at < end(pill)
+        }
 
         if (liveGap != null && at >= start(liveGap) && at < end(liveGap) && (!rows || gapLine == pLine)) {
             if (cur == logical) return cur
@@ -140,7 +155,7 @@ object DropSlots {
             // the last visible cell, with hidden tabs behind it, is cut by the end of the strip: the gap would land out of view
             if (cutAtTheEnd(cells, s)) break
             val pill = pillAt(s)
-            val crossed = if (pill != null) at >= maxOf(start(pill), end(pill) - (if (liveGap != null) room else 0)) else passedForward(u)
+            val crossed = if (pill != null) crossesForward(pill) else passedForward(u)
             if (!crossed) break
             s++
             if (pill != null) break
@@ -150,7 +165,7 @@ object DropSlots {
             val u = cells[s - 1].rect
             if (u.isEmpty || cutAtTheStart(cells, s - 1)) break
             val pill = pillAt(s - 1)
-            val crossed = if (pill != null) at < minOf(end(pill), start(pill) + probe) else passedBackward(u)
+            val crossed = if (pill != null) crossesBackward(pill) else passedBackward(u)
             if (!crossed) break
             s--
             if (pill != null) break
@@ -160,11 +175,13 @@ object DropSlots {
 
     /**
      * The slot the placeholder [liveGap] is really shown in when it is in front of the pill (an empty group's, or the lone pill of
-     * a tab held out of its own group) that the slot [logical] puts it behind: one less, else [logical]. Single line only (the pill is behind the placeholder along the strip).
+     * a tab held out of its own group) that the slot [logical] puts it behind: one less, else [logical]. Only with the two in one row
+     * (the pill is behind the placeholder along the strip).
      */
     private fun <T> physicalSlot(cells: List<StripCell<T>>, liveGap: Rectangle?, logical: Int, horizontal: Boolean): Int {
         val pill = cells.getOrNull(logical - 1) as? PillCell ?: return logical
-        if (liveGap == null || pill.rect.isEmpty || DropSlots.isMultiRow(cells, liveGap, horizontal)) return logical
+        if (liveGap == null || pill.rect.isEmpty) return logical
+        if (horizontal && (liveGap.y >= pill.rect.y + pill.rect.height || pill.rect.y >= liveGap.y + liveGap.height)) return logical
         return if (mainStart(liveGap, horizontal) < mainStart(pill.rect, horizontal)) logical - 1 else logical
     }
 
@@ -224,6 +241,20 @@ object DropSlots {
         if (p < mainStart(last, horizontal) || p > end) return false
         if (multiRow && horizontal && (pointer.y < last.y || pointer.y >= last.y + last.height)) return false
         return true
+    }
+
+    /**
+     * Is [pointer] on the pill [pill] or in the placeholder [gap] shown right behind it (up to [slack] past the placeholder's end)? The
+     * placeholder must stand behind the pill along the strip and, in a horizontal strip, in the pill's row (a wrapped strip can show it at
+     * the start of the next one); in a strip of several rows the pointer must be in that row too. Rectangles in tab-bar coordinates.
+     */
+    fun inPlaceholderBehind(pill: Rectangle, gap: Rectangle?, pointer: Point, horizontal: Boolean, slack: Int, multiRow: Boolean): Boolean {
+        if (gap == null || gap.isEmpty || pill.isEmpty) return false
+        if (horizontal && (gap.y >= pill.y + pill.height || pill.y >= gap.y + gap.height)) return false
+        if (multiRow && horizontal && (pointer.y < gap.y || pointer.y >= gap.y + gap.height)) return false
+        if (mainStart(gap, horizontal) < mainStart(pill, horizontal)) return false
+        val p = if (horizontal) pointer.x else pointer.y
+        return p >= mainStart(pill, horizontal) && p < mainEnd(gap, horizontal) + slack
     }
 
     /** True if the rectangles of [cells] (and [gap]) form more than one row (horizontal strips only). */
