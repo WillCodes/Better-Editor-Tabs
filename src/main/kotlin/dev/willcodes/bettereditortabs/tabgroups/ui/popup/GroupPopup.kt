@@ -16,6 +16,7 @@ import dev.willcodes.bettereditortabs.tabgroups.service.TabGroupsService
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.HeaderRef
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.SplitHandle
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.TabBar
+import dev.willcodes.bettereditortabs.tabgroups.tabbar.ViewTarget
 import java.awt.event.KeyEvent
 
 /**
@@ -36,6 +37,9 @@ object GroupPopup {
     /** The popup for the group of [header] (a right click on it), next to the header. */
     fun show(project: Project, header: HeaderRef) {
         val popup = create(project, header.split, header.groupId) ?: return
+        // The user is looking at this group, maybe scrolled away from the selected tab: the popup taking the focus, the pointer
+        // leaving the strip for it and the focus coming back would each scroll the strip back to the selected tab.
+        project.service<TabBar>().keepInView(header.split, ViewTarget.Group(header.groupId))
         popup.show(PopupPlacement.beside(header, popup))
     }
 
@@ -66,10 +70,13 @@ object GroupPopup {
         )
     }
 
+    private fun keepInView(project: Project, split: SplitHandle, target: ViewTarget) = project.service<TabBar>().keepInView(split, target)
+
     private fun create(project: Project, split: SplitHandle, groupId: String): JBPopup? {
         val service = project.service<TabGroupsService>()
         val group = service.group(groupId) ?: return null
-        val previousRule = group.rule
+        // the rule the edits are compared with on close: the group's rule, or the one Apply to Open Tabs set while the popup was open
+        var previousRule = group.rule
         var popup: JBPopup? = null
         var committed = false
         lateinit var content: GroupPopupContent
@@ -131,10 +138,24 @@ object GroupPopup {
                 splitDown = { closeThen { service.splitGroup(split, groupId, down = true) } },
                 // a split needs a tab: an empty group cannot be split
                 canSplit = project.service<TabBar>().let { bar -> bar.logicalOrder(split).any { bar.groupIdOf(split, it) == groupId } },
-                ungroup = { closeThen { service.ungroup(split, groupId) } },
-                stashGroup = { closeThen { service.stashGroup(split, groupId) } },
-                delete = { closeThen { service.requestDelete(split, groupId, DeleteTrigger.MENU) } },
+                // What the user was looking at stays in view, taken before the popup closes (the focus coming back lays the strip
+                // out): the former members of an ungrouped group, and the place of a group whose tabs close.
+                ungroup = {
+                    keepInView(project, split, ViewTarget.Tabs(project.service<TabBar>().let { bar ->
+                        bar.logicalOrder(split).filter { bar.groupIdOf(split, it) == groupId }
+                    }))
+                    closeThen { service.ungroup(split, groupId) }
+                },
+                stashGroup = {
+                    keepInView(project, split, ViewTarget.CurrentPlace)
+                    closeThen { service.stashGroup(split, groupId) }
+                },
+                delete = {
+                    keepInView(project, split, ViewTarget.CurrentPlace)
+                    closeThen { service.requestDelete(split, groupId, DeleteTrigger.MENU) }
+                },
                 repack = ::repack,
+                ruleApplied = { previousRule = it },
             ),
         )
         val created = JBPopupFactory.getInstance()

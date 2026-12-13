@@ -85,6 +85,18 @@ internal class RuleEditor(
     private val errorRow: JComponent
     private val hintRow: JComponent
 
+    /**
+     * The error and the hint, in a space that does not shrink while the same kind of rule is edited (see [reserveMessageSpace]): a
+     * message that gets shorter, or goes, leaves its lines empty instead of pulling up what follows and re-packing the popup. Typing
+     * a regex passes through invalid patterns (a trailing backslash, an open bracket) whose error is often taller than the hint, and
+     * the hint's list of names wraps to more or fewer lines letter by letter; without the reserve the popup's bottom (and the button
+     * below) jumped with them. It still grows when a message needs more room.
+     */
+    private val messages: JComponent
+    private val messageRows: JPanel
+    private var reservedMessageHeight = 0
+    private var reservedFor: Pair<RuleKind, Boolean>? = null
+
     /** True while the popup is being filled, and for edits the code makes itself: they do not count as the user touching the rule. */
     private var loading = true
     private var touched = false
@@ -167,8 +179,26 @@ internal class RuleEditor(
         panel.add(moduleRow)
         panel.add(directoryRow)
         panel.add(regexRow)
-        panel.add(errorRow)
-        panel.add(hintRow)
+        messageRows = JPanel()
+        messageRows.layout = BoxLayout(messageRows, BoxLayout.Y_AXIS)
+        messageRows.isOpaque = false
+        messageRows.background = JBUI.CurrentTheme.Popup.BACKGROUND
+        messageRows.add(errorRow)
+        messageRows.add(hintRow)
+        messages = object : JPanel(BorderLayout()) {
+            override fun getPreferredSize(): Dimension {
+                val natural = super.getPreferredSize()
+                return Dimension(natural.width, maxOf(natural.height, reservedMessageHeight))
+            }
+
+            override fun getMinimumSize(): Dimension = preferredSize
+            override fun getMaximumSize(): Dimension = Dimension(Int.MAX_VALUE, preferredSize.height)
+        }
+        messages.isOpaque = false
+        messages.background = JBUI.CurrentTheme.Popup.BACKGROUND
+        messages.alignmentX = Component.LEFT_ALIGNMENT
+        messages.add(messageRows, BorderLayout.NORTH) // the messages stand at the top of the reserved space
+        panel.add(messages)
         component = panel
 
         refresh()
@@ -177,6 +207,16 @@ internal class RuleEditor(
 
     /** The controls that take the keyboard focus, top to bottom, for the popup's Up / Down ring (hidden ones are skipped there). */
     val focusables: List<JComponent> get() = listOf(autoGroupBox, kindCombo, moduleCombo, directoryField.textField, regexField)
+
+    /** The field of the selected kind (module combo, directory field or regex field). */
+    val shownField: JComponent get() = when (selectedKind) {
+        RuleKind.MODULE -> moduleCombo
+        RuleKind.DIRECTORY -> directoryField.textField
+        RuleKind.PATH_REGEX -> regexField
+    }
+
+    /** The open tabs changed under the editor (the popup moved the matches into the group): the match hint is computed again. */
+    fun matchesChanged() = refresh()
 
     /** The kind whose field is showing. */
     val selectedKind: RuleKind get() = kindCombo.selectedItem as? RuleKind ?: RuleKind.MODULE
@@ -286,6 +326,7 @@ internal class RuleEditor(
         shownHint = hint
         hintLabel.text = hint?.let { "<html>$it</html>" } ?: ""
         hintRow.isVisible = hint != null
+        reserveMessageSpace(kind, ticked)
         val sizeAfter = Triple(moduleRow.isVisible to directoryRow.isVisible, regexRow.isVisible, errorRow.isVisible)
         if (!loading && (sizeBefore != sizeAfter || errorChanged || hintChanged)) {
             component.revalidate()
@@ -294,6 +335,25 @@ internal class RuleEditor(
             if (component.preferredSize.height != heightBefore) onResized()
         }
     }
+
+    /**
+     * Keeps the message space at the tallest height its messages needed since the kind or the checkbox last changed (those change
+     * the rows above anyway, and a reserve left from another kind would only be an empty gap).
+     */
+    private fun reserveMessageSpace(kind: RuleKind, ticked: Boolean) {
+        val key = kind to ticked
+        if (key != reservedFor) {
+            reservedFor = key
+            reservedMessageHeight = 0
+        }
+        messageRows.invalidate()
+        reservedMessageHeight = maxOf(reservedMessageHeight, messageRows.preferredSize.height)
+        messages.isVisible = reservedMessageHeight > 0
+        messages.invalidate()
+    }
+
+    /** The height of the message space below the fields (error and hint, with the space kept for them); for tests. */
+    val messageSpaceHeight: Int get() = if (messages.isVisible) messages.preferredSize.height else 0
 
     /** The existing directory inside the project that [text] names, or null (see the class comment). */
     private fun directory(text: String): VirtualFile? {

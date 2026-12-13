@@ -48,7 +48,8 @@ import java.util.UUID
  *
  * Auto-group rules: a tab that becomes permanent and is unpinned and ungrouped (a file opened, Reopen Closed
  * Tab, a preview tab promoted; never a preview tab or a restored tab) goes through the linked-file rule first (a file grouped in one split joins its group when opened in another) and then through the rules
- * ([AutoGroupRules.applyRules]); the popup sets a group's rule with [applyRule], which may offer to move the tabs that match already.
+ * ([AutoGroupRules.applyRules]); the popup sets a group's rule with [applyRule], which may offer to move the tabs that match already;
+ * [applyRulesToOpenTabs] applies every rule to the open tabs on demand.
  *
  * Groups that come back: the stash (snapshots of closed groups, apart from [GroupsState], saved with it and
  * usable before the startup restore) and the records of deleted groups that Reopen Closed Tab brings back live in [GroupComeback]; the
@@ -269,6 +270,19 @@ class TabGroupsService(private val project: Project) : Disposable, TabBarHost, P
      * One re-ordering, refresh and arrangement per split.
      */
     fun moveRuleMatches(groupId: String) = rules.moveRuleMatches(groupId)
+
+    /**
+     * Apply Auto-Group Rules: every open tab of every split that is ungrouped, unpinned and not a preview tab goes into the group whose
+     * active rule matches it first, with the precedence and placement of a file opened in that split (the split's groups in strip
+     * order, then the other groups in creation order; one that has no instance there gets one after the split's groups). The result is
+     * what opening those tabs one by one in strip order would give, except that a collapsed group stays collapsed and takes its new
+     * tabs hidden. Grouped tabs never move; stashed groups are not live, so their rules do not take part. No confirmation; nothing
+     * changes when nothing matches. Returns whether any tab moved. EDT.
+     */
+    fun applyRulesToOpenTabs(): Boolean = rules.applyToOpenTabs()
+
+    /** True if a live group has an active auto-group rule, so [applyRulesToOpenTabs] has something to apply. Cheap: no file is matched. */
+    fun hasActiveRules(): Boolean = tabBar.host === this && rules.hasActiveRules()
 
     // ---- empty groups and the rule preview (the work is in EmptyGroups and AutoGroupRules) --------
 

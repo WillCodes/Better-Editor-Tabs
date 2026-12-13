@@ -9,6 +9,7 @@ import com.intellij.ui.tabs.TabsListener
 import com.intellij.ui.tabs.impl.TabLabel
 import dev.willcodes.bettereditortabs.tabgroups.model.strip.TabPlacementRules
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.GroupDecoration
+import dev.willcodes.bettereditortabs.tabgroups.tabbar.drag.DragHandOff
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.strip.StripReader
 import dev.willcodes.bettereditortabs.tabgroups.tabbar.strip.TabBarAdapter
 import java.awt.event.ContainerEvent
@@ -96,7 +97,12 @@ internal class TabPlacement(
         val added = now - known
         known = now
         if (added.isEmpty() || isDragActive()) return
-        opened(added.toList())
+        // A tab the platform's drop of a tab drag brought here (closed where it was, opened again here) is no newly opened file: the
+        // drop decides, so neither the linked-file nor the auto-group rules put it into a group (as for a drop of ours, [acknowledge])
+        val dropped = added.filter { DragHandOff.takeDropped(it) }
+        if (dropped.isNotEmpty()) LOG.info("tab(s) ${dropped.map { it.name }} arrived by a tab drag: not reported as opened")
+        val opens = added - dropped.toSet()
+        if (opens.isNotEmpty()) opened(opens.toList())
         if (adapter.ownsSort) {
             // Alphabetical sorting decides where a new tab goes, so the placement move would only be undone by it
             adapter.sortNow()

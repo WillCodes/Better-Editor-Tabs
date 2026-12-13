@@ -351,6 +351,20 @@ class TabBar(private val project: Project) : Disposable {
     }
 
     /**
+     * Brings [target] into view in [split]'s strip when it is longer than its window, without selecting anything, and keeps it there
+     * until the selected tab changes, the user scrolls the strip, a drag starts, nothing of the target is left in the strip, or another
+     * target is kept (the platform would otherwise scroll back to the selected tab on its next layout pass, for example when a popup
+     * takes or gives back the focus). Nothing moves while the target is in view. The selected tab and the scroll position are taken
+     * now: call it before a command that closes tabs (a command that closes the selected tab ends the hold, and the platform shows
+     * the tab it selects instead), after one that creates what is to be shown. For commands on a group or tab the user pointed at;
+     * never for restores, rule moves or drags. EDT.
+     */
+    fun keepInView(split: SplitHandle, target: ViewTarget) {
+        if (host == null || split.window.isDisposed) return
+        registry[split.window]?.adapter?.keepInView(target)
+    }
+
+    /**
      * The ids of the groups of [split] in the order their headers stand in the strip (collapsed groups at their place), as laid out
      * from the groups last applied. [TabBarHost.groupsIn] must list a split's groups in this order: where two pills share a host tab
      * (collapsed groups next to each other or in front of another group) their order comes from that list. A host that adds a group

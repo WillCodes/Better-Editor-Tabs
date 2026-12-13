@@ -40,13 +40,30 @@ internal class StripGeometry(
     private val isEmptyGroup: (String) -> Boolean = { false },
     /**
      * The editor stays showing although every tab is hidden (a drag that took the last tab or group out of the strip keeps it): the strip
-     * is then not widened for long pills ([emptyStrip]), as nothing paints the wider strip over the editor.
+     * then keeps its thickness ([stripThickness]) and is not widened for long pills ([emptyStrip]), as nothing paints the wider strip
+     * over the editor.
      */
     private val editorKept: () -> Boolean = { false },
 ) {
+    /** The thickness the strip had when it last showed a tab (Top / Bottom: height; Left / Right: width); 0 before that. */
+    private var shownThickness = 0
+    private var shownSideThickness = 0
+
+    /**
+     * The strip's thickness: the platform's (`headerFitSize`, from the shown tab labels). With no tab shown the platform's is 0 (side
+     * strips) or only its toolbar's; while the editor is kept showing beside the strip ([editorKept]) the editor stays where it was,
+     * so the strip keeps the thickness it had when it last showed a tab, and it neither shrinks to a sliver nor leaves a band of the
+     * strip unpainted.
+     */
     fun stripThickness(horizontal: Boolean): Int {
         val fit = tabs.headerFitSize
         val t = if (fit == null) 0 else if (horizontal) fit.height else fit.width
+        val shown = tabs.getVisibleInfos().isNotEmpty()
+        if (shown && t > 0) {
+            if (horizontal) shownThickness = t else shownSideThickness = t
+        }
+        val held = if (horizontal) shownThickness else shownSideThickness
+        if (!shown && held > 0 && editorKept()) return held
         return if (t > 0) t else JBUI.scale(28)
     }
 
@@ -61,13 +78,15 @@ internal class StripGeometry(
     }
 
     /**
-     * The strip rectangle in the all-hidden state: as thick as the pills need (side placements stack them), unless the editor is kept
-     * showing beside it ([editorKept]); then it keeps its own thickness and a longer pill is cut at it, like a pill in a tab's row.
+     * The strip rectangle in the all-hidden state: as thick as the pills need (side placements stack them) plus the border line along its
+     * editor side ([pillLane]), unless the editor is kept showing beside it ([editorKept]); then it keeps its own thickness and a longer
+     * pill is cut at it, like a pill in a tab's row.
      */
     fun emptyStrip(position: JBTabsPosition): Rectangle {
         val r = stripRect(position)
         if ((position == JBTabsPosition.left || position == JBTabsPosition.right) && !editorKept()) {
-            val need = layout.assignments.filter { it.label == null }.maxOfOrNull { it.length } ?: return r
+            val longest = layout.assignments.filter { it.label == null }.maxOfOrNull { it.length } ?: return r
+            val need = longest + tabs.borderThickness
             if (need > r.width) {
                 r.width = need
                 if (position == JBTabsPosition.right) r.x = tabs.width - need
@@ -204,7 +223,8 @@ internal class StripGeometry(
         // beside a separate pinned row (they sit in the spare row next to it, see SpareRow).
         val loose = layout.looseItems()
         if (loose.isNotEmpty()) {
-            val strip = spareRow() ?: emptyStrip(position)
+            // the spare row is beside a pinned row, not along the strip's edge: no line to keep clear there
+            val strip = spareRow() ?: pillLane(emptyStrip(position), position)
             var at = if (horizontal) strip.x else strip.y
             val cross = if (horizontal) strip.height else stripThickness(false)
             val rowHeight = JBUI.scale(28)
@@ -229,6 +249,21 @@ internal class StripGeometry(
     }
 
     private fun clip(r: Rectangle): Rectangle = if (r.width <= 0 || r.height <= 0) Rectangle() else r
+
+    /**
+     * The part of the pills-only [strip] the loose pills take: all of it but the border line along its editor side, which [StripBackdrop]
+     * draws inside the strip (Left: its right edge; Right: its left edge; Bottom: its top edge; Top: the line is below the strip). A pill
+     * fills its slot with the strip's background ([GroupHeader.stripBackground]), so a slot over the line would break it beside the pill.
+     */
+    private fun pillLane(strip: Rectangle, position: JBTabsPosition): Rectangle {
+        val t = tabs.borderThickness
+        return when (position) {
+            JBTabsPosition.left -> Rectangle(strip.x, strip.y, maxOf(0, strip.width - t), strip.height)
+            JBTabsPosition.right -> Rectangle(strip.x + t, strip.y, maxOf(0, strip.width - t), strip.height)
+            JBTabsPosition.bottom -> Rectangle(strip.x, strip.y + t, strip.width, maxOf(0, strip.height - t))
+            JBTabsPosition.top -> Rectangle(strip)
+        }
+    }
 
     /** The pills' slots inside their host labels and where they meet the strip's border line, for [PillAwareTabsBorder]. */
     fun pillCuts(): List<PillCut> {

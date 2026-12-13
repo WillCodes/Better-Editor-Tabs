@@ -13,7 +13,7 @@ import javax.swing.JPanel
  * the only synchronous "after platform layout" callback available without subclassing the (private) editor tab component.
  *
  * After each pass it makes sure the pills' space is reserved ([PillLayout.update], laying out once more if that changed), records the
- * logical order, places the headers, and updates the components it drives. It never moves a tab label.
+ * logical order, keeps a held target in view ([ViewHold], which may scroll and lay out once more), places the headers, and updates the components it drives. It never moves a tab label.
  */
 internal class StripLayoutHook(
     private val tabs: JBEditorTabs,
@@ -38,6 +38,11 @@ internal class StripLayoutHook(
     /** Receives the logical order of each layout pass (see [StripOrder.lastLaidOutOrder]). */
     private val laidOut: (List<VirtualFile>) -> Unit,
     private val captureSpots: () -> Unit,
+    /**
+     * Scrolls a held group back into view if the pass took it out (see [ViewHold.afterLayout]), with the way to lay the strip out
+     * once more.
+     */
+    private val reveal: (relayout: () -> Unit) -> Unit,
 ) : JPanel(null) {
     private var layingOutAgain = false
 
@@ -72,6 +77,13 @@ internal class StripLayoutHook(
         drag().syncDragState()
         verticalRows.apply()
         spareRow.apply()
+        // After the side strip's rows are opened: the target is checked where it is drawn.
+        reveal {
+            tabs.doLayout()
+            for (info in tabs.getVisibleInfos()) tabs.getTabLabel(info)?.let { if (!it.isValid) it.validate() }
+            verticalRows.apply()
+            spareRow.apply()
+        }
         headers.place(geometry.pillAreas(), preview.gap)
         counts.place(geometry.countAreas()) // After the headers, so the count stays above the drop slot
         drag().updateGap()

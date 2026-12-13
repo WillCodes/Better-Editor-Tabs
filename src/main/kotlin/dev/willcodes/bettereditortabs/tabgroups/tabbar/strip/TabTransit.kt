@@ -77,6 +77,8 @@ internal class TabTransit(
         state = null
         if (show && !collapse.isHidden(s.file)) s.info.isHidden = false
         if (reselect) selectAgain(s)
+        // the strip kept its thickness beside the editor while the tab was away (StripGeometry.stripThickness): painted whole again
+        tabs.repaint()
         return s
     }
 
