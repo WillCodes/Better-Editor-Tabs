@@ -207,6 +207,7 @@ internal class StripSort(
                 return
             }
             if (isOwning) {
+                trackJoins(groups)
                 trackEmptyPills(groups)
                 resort(groups)
             }
@@ -243,6 +244,42 @@ internal class StripSort(
         if (restored == current) return
         apply(restored, groups)
         reportIfChanged(groups)
+    }
+
+    /**
+     * A tab that joins a group while the sort is ours has no drop place inside the group (the sort orders its tabs), so in [manual] it
+     * takes the group's last place: right behind the group's last tab there, several joining tabs in the order they joined. Left where
+     * it was, the group's tabs would close up around its old place when the sort stops, which puts a tab that stood in front of the
+     * group at the group's front. A group that is empty takes the tab at its pill's place ([manualPills]); the pills that stood behind
+     * that one at the same tab now stand behind the new tab. Not for a group new to this strip (created on its tab, or moved here: its
+     * tabs stay where they are) and not for one whose tabs are not in [manual] (opened while sorted: they follow it anyway).
+     */
+    private fun trackJoins(groups: List<GroupDecoration>) {
+        for (g in groups) {
+            val before = lastMembers[g.id] ?: continue
+            val former = before.toHashSet()
+            val joined = g.members.filter { it !in former }
+            if (joined.isEmpty()) continue
+            val joinedSet = joined.toHashSet()
+            val order = manual.filterTo(ArrayList()) { it !in joinedSet }
+            val last = order.indexOfLast { it in former }
+            val at = when {
+                last >= 0 -> last + 1
+                former.isEmpty() && g.id in manualPills -> {
+                    val anchor = manualPills.getValue(g.id)
+                    val slot = if (anchor == null) 0 else order.indexOf(anchor) + 1
+                    if (slot < 0 || (anchor != null && slot == 0)) continue
+                    var after = false
+                    for ((id, a) in manualPills.entries.toList()) {
+                        if (id == g.id) after = true else if (after && a == anchor) manualPills[id] = joined.last()
+                    }
+                    slot
+                }
+                else -> continue
+            }
+            order.addAll(at, joined)
+            manual = order
+        }
     }
 
     /**
