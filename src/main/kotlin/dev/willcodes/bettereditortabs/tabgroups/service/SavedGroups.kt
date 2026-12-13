@@ -84,14 +84,29 @@ internal class SavedGroups(
             if (withStash != loaded) bean = GroupsPersistence.toBean(withStash)
             return
         }
-        try {
-            val tabBar = project.getService(TabBar::class.java)
-            val live = GroupsPersistence.capture(state, SplitIdentity.allSplits(project), tabBar::logicalOrder, tabBar::manualOrder, tabBar::headerIndex)
-            bean = GroupsPersistence.toBean(live.copy(stash = GroupsPersistence.stashToStored(stash.entries)).withPending(pending))
-        }
-        catch (e: Exception) {
-            LOG.warn("Could not capture the tab groups for saving; keeping the last snapshot", e)
-        }
+        val live = live() ?: return
+        bean = GroupsPersistence.toBean(live.copy(stash = GroupsPersistence.stashToStored(stash.entries)).withPending(pending))
+    }
+
+    /**
+     * What a working context saves now: the groups without the stash (it is project-wide, never part of a context). Until the startup
+     * restore has run that is the loaded state (the tabs open now are the ones it was stored for), afterwards a fresh capture of the
+     * live state with what is still [pending]. A pure read: [bean] and everything else stay as they are (the IDE also saves a context
+     * just to keep a snapshot of it). EDT only.
+     */
+    fun forContext(): StoredGroups {
+        val groups = if (restored && !frozen) live()?.withPending(pending) ?: stored() else stored()
+        return groups.copy(stash = emptyList())
+    }
+
+    /** The live state in stored form, without the stash; null (logged) if it could not be read. */
+    private fun live(): StoredGroups? = try {
+        val tabBar = project.getService(TabBar::class.java)
+        GroupsPersistence.capture(state, SplitIdentity.allSplits(project), tabBar::logicalOrder, tabBar::manualOrder, tabBar::headerIndex)
+    }
+    catch (e: Exception) {
+        LOG.warn("Could not capture the tab groups for saving; keeping the last snapshot", e)
+        null
     }
 
     /** [capture] once the current EDT event is done (drag results: the tab bar applies them after the host callback returns). */

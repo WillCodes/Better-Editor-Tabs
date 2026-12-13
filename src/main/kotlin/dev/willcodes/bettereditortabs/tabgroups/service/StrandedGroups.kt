@@ -16,7 +16,8 @@ import dev.willcodes.bettereditortabs.tabgroups.tabbar.SplitHandle
  * when there is no such split the group's instance is deleted (the group goes with its last instance). One warning
  * ([TabGroupsUi.warnTemporarySplitClosed]) names what was moved and what was deleted; it comes after the event, never inside the
  * platform's close. Works on the state only, never on the closing split's strip: the split is on its way out and may be gone already.
- * Nothing happens while the project closes ([SavedGroups.isFrozen]).
+ * Nothing happens while the project closes ([SavedGroups.isFrozen]), and the warning is not shown while a working context is switched
+ * ([quiet]: the editors provider may close the split before the switch reaches the groups).
  */
 internal class StrandedGroups(
     private val project: Project,
@@ -26,6 +27,8 @@ internal class StrandedGroups(
     private val arrange: (SplitHandle) -> Unit,
     /** The split to move the groups of [it] to, or null if there is none (see the class comment). */
     private val target: (SplitHandle) -> SplitHandle?,
+    /** True while nothing may be shown about it (a working context is being switched: the groups are dropped anyway). */
+    private val quiet: () -> Boolean = { false },
 ) {
     fun closing(split: SplitHandle, groups: List<GroupDecoration>) {
         if (saved.isFrozen || project.isDisposed) return
@@ -57,7 +60,8 @@ internal class StrandedGroups(
         saved.capture()
         if (moved.isEmpty() && deleted.isEmpty()) return
         ApplicationManager.getApplication().invokeLater({
-            if (!project.isDisposed && !saved.isFrozen) TabGroupsUi.getInstance(project).warnTemporarySplitClosed(moved, deleted)
+            if (project.isDisposed || saved.isFrozen || quiet()) return@invokeLater
+            TabGroupsUi.getInstance(project).warnTemporarySplitClosed(moved, deleted)
         }, project.disposed)
     }
 }

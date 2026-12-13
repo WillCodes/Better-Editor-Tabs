@@ -213,6 +213,16 @@ class GroupsState<S, F>(private val newId: () -> String) {
         return changed
     }
 
+    /**
+     * Every instance and identity goes, the recently removed identities too: what comes in afterwards (a working context loaded) brings
+     * its own names, colours and rules, which a revived identity would override ([acceptInstance]).
+     */
+    fun clear() {
+        bySplit.clear()
+        groupMap.clear()
+        forgotten.clear()
+    }
+
     /** The split no longer exists: all its instances go and the identity cleanup applies. */
     fun splitRemoved(split: S) {
         val gone = bySplit.remove(split) ?: return

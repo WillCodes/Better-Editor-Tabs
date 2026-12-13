@@ -77,6 +77,9 @@ internal class SplitBar(
         adapter.setGroups(newGroups, animate, before)
     }
 
+    /** The tabs open in this split now are not reported as opened, also not by a report that is queued already. */
+    fun acknowledgeOpened() = placement.acknowledge()
+
     /** The group [file] belongs to in this split, per the groups last applied; safe to call from any thread. */
     fun groupIdOf(file: VirtualFile): String? = index[file]
 

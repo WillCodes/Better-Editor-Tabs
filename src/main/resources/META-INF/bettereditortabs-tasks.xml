@@ -1,0 +1,7 @@
+<!-- Loaded only where the IDE has working contexts (optional dependency on com.intellij.modules.tasks in plugin.xml). -->
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <!-- The groups are saved with a context and restored when it is loaded (a branch switch). -->
+        <tasks.contextProvider implementation="dev.willcodes.bettereditortabs.tabgroups.context.TabGroupsContextProvider" order="first"/>
+    </extensions>
+</idea-plugin>
