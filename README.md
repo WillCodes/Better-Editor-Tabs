@@ -46,6 +46,12 @@ Chrome-style tab groups for the editor tab bar in JetBrains IDEs.
   New files join a group automatically by module, directory or regex.
 </p>
 
+Run the rules over tabs that are already open with <i>Apply Auto-Group Rules</i> or the group popup's <i>Apply to Open Tabs</i>.
+
+### Branches and contexts
+
+Groups are saved and restored with the IDE's working contexts, such as on a branch switch.
+
 Requires IntelliJ Platform 2026.2 or later with the New UI. Works in every JetBrains IDE.
 
 ## Build

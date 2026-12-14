@@ -4,6 +4,34 @@
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-14
+
+### Added
+
+- Tab groups follow the IDE's working contexts: they are saved and restored with a context, on a branch switch (with *Restore
+  workspace on branch switching* on) and with *Save Context* / *Load Context*, detached windows included.
+- *Apply Auto-Group Rules* (**Window ▸ Editor Tabs ▸ Tab Groups**) and an *Apply to Open Tabs* button in the group popup's rule
+  editor run the rules over tabs that are already open.
+
+### Changed
+
+- In Left and Right tab placements, a dragged group leaves a placeholder the size of its header instead of a whole row.
+- With alphabetical sorting on, a tab that joins a group takes the group's last place when sorting is turned off, and an empty
+  group's header goes back to its own place.
+- In a scrolled strip, the group stays in view after you add a tab to it, while its popup is open, and after ungroup, stash or
+  delete, instead of the strip scrolling back to the selected tab.
+
+### Fixed
+
+- A tab released on its own editor left its group and could be put into another one; a tab dropped onto another split's editor no
+  longer triggers auto-group rules or linked groups.
+- A tab could not be dropped into a group between other collapsed or empty groups when pinned tabs have a row of their own or the
+  strip wraps.
+- A partly expanded group stays partly expanded when dragged to another place, split or window; a group or tab from another split
+  can be dropped between two group headers.
+- Left and Right placements: the strip no longer shrinks, and a long group name no longer overhangs the editor, while a drag hides
+  every tab; group headers no longer cover a pixel of the neighbouring tab or the strip's border.
+
 ## 1.0.0 - 2026-11-17
 
 ### Added
